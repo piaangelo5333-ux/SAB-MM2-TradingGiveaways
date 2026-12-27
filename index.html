@@ -273,6 +273,8 @@
     .art-orbit::after { inset: -14%; border-style: dashed; opacity: .45; animation: orbit-spin 64s linear infinite; }
     .art-glow { position: absolute; width: 150px; height: 150px; border-radius: 50%; background: rgba(171,149,255,.22); filter: blur(48px); }
     .gift-art { position: relative; z-index: 1; width: clamp(125px,18vw,190px); height: auto; filter: drop-shadow(0 22px 35px rgba(0,0,0,.36)); animation: float 6s ease-in-out infinite; }
+    .featured-prize-image { position: relative; z-index: 1; width: min(78%, 300px); max-height: 250px; object-fit: contain; border: 1px solid rgba(255,255,255,.1); border-radius: 16px; background: rgba(8,9,16,.55); box-shadow: 0 18px 44px rgba(0,0,0,.32); }
+    .featured-art.has-prize-image .art-orbit, .featured-art.has-prize-image .art-spark, .featured-art.has-prize-image .gift-art { display: none; }
     .art-spark { position: absolute; z-index: 2; width: 6px; height: 6px; border-radius: 2px; background: var(--warm); box-shadow: 0 0 14px rgba(232,188,120,.7); transform: rotate(45deg); }
     .art-spark.one { top: 24%; left: 23%; }
     .art-spark.two { top: 67%; right: 21%; width: 4px; height: 4px; background: var(--lavender-bright); }
@@ -318,6 +320,7 @@
     .giveaway-card::after { position: absolute; top: -45px; right: -48px; width: 110px; height: 110px; content: ""; border-radius: 50%; background: rgba(167,149,255,.08); filter: blur(30px); pointer-events: none; }
     .giveaway-grid.archive-view .giveaway-card { animation-name: archive-fade; }
     .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .giveaway-prize-image { width: 100%; max-height: 185px; margin-top: 12px; object-fit: contain; border: 1px solid rgba(255,255,255,.08); border-radius: 12px; background: rgba(8,9,16,.45); }
     .game-badge, .status-badge {
       min-height: 23px;
       display: inline-flex;
@@ -716,6 +719,7 @@
         const scheduled = allGiveaways.find(g => upcomingGiveaway(g));
         const latest = allGiveaways.find(g => !liveGiveaway(g) && !upcomingGiveaway(g));
         const scheduledLink = scheduled && safeHttpUrl(scheduled.discord_url);
+        const scheduledImage = scheduled && safeHttpUrl(scheduled.image_url);
         const inviteLink = safeHttpUrl(STATE.community && STATE.community.invite_url);
         root.classList.toggle("featured-empty", !scheduled);
         root.innerHTML = `
@@ -725,13 +729,14 @@
             <p class="featured-desc">${scheduled ? `The next event starts in ${Number(scheduled.starts_at) > 0 ? durationLabel(scheduled.starts_at).replace(/ left$/, "") : "a little while"}. Get ready to join the fun.` : latest ? `Our latest event was ${esc(latest.prize)}. Keep an eye on the server for the next one.` : "There isn't a live giveaway right now. Join the community and be first to hear when one starts."}</p>
             <div class="featured-actions">${scheduledLink ? `<a class="button secondary" href="${esc(scheduledLink)}" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#i-discord"/></svg>View in Discord</a>` : inviteLink ? `<a class="button primary" href="${esc(inviteLink)}" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#i-discord"/></svg>Join the community</a>` : ""}</div>
           </div>
-          ${scheduled ? `<div class="featured-art" aria-hidden="true"><div class="art-glow"></div><div class="art-orbit"></div><svg class="gift-art icon" viewBox="0 0 24 24"><use href="#i-gift"/></svg></div>` : ""}
+          ${scheduled ? `<div class="featured-art${scheduledImage ? " has-prize-image" : ""}" aria-hidden="true"><div class="art-glow"></div><div class="art-orbit"></div>${scheduledImage ? `<img class="featured-prize-image" src="${esc(scheduledImage)}" alt="${esc(scheduled.prize || "Giveaway prize")}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : `<svg class="gift-art icon" viewBox="0 0 24 24"><use href="#i-gift"/></svg>`}</div>` : ""}
         `;
         return;
       }
 
       root.classList.remove("featured-empty");
       const link = safeHttpUrl(featured.discord_url);
+      const prizeImage = safeHttpUrl(featured.image_url);
       const remaining = Number(featured.ends_at) - Date.now() / 1000;
       const lastCall = remaining > 0 && remaining <= 300;
       root.classList.toggle("last-call", lastCall);
@@ -755,9 +760,10 @@
             ${link ? `<a class="button primary" href="${esc(link)}" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#i-discord"/></svg>Enter in Discord</a>` : `<span class="button secondary"><svg class="icon"><use href="#i-discord"/></svg>Enter in Discord</span>`}
           </div>
         </div>
-        <div class="featured-art" aria-hidden="true">
+        <div class="featured-art${prizeImage ? " has-prize-image" : ""}" aria-hidden="true">
           <div class="art-glow"></div><div class="art-orbit"></div>
           <span class="art-spark one"></span><span class="art-spark two"></span><span class="art-spark three"></span>
+          ${prizeImage ? `<img class="featured-prize-image" src="${esc(prizeImage)}" alt="${esc(featured.prize || "Giveaway prize")}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ""}
           <svg class="gift-art" viewBox="0 0 220 220" fill="none">
             <defs>
               <linearGradient id="box" x1="52" y1="98" x2="165" y2="183" gradientUnits="userSpaceOnUse"><stop stop-color="#B9A8FF"/><stop offset="1" stop-color="#7560CB"/></linearGradient>
@@ -785,6 +791,7 @@
       const activity = active && maxEntries ? Math.max(5, Math.round(entries / maxEntries * 100)) : 0;
       const winners = Array.isArray(giveaway.winners) ? giveaway.winners : [];
       const messageUrl = safeHttpUrl(giveaway.discord_url);
+      const prizeImage = safeHttpUrl(giveaway.image_url);
       const countdownTarget = upcoming ? giveaway.starts_at : giveaway.ends_at;
       const timeLabel = active
         ? `<span class="countdown-value" data-countdown="${esc(countdownTarget)}">${durationLabel(countdownTarget)}</span>`
@@ -805,6 +812,7 @@
             <span style="display:inline-flex;gap:6px;flex-wrap:wrap"><span class="game-badge">${esc(gameName(giveaway.game))}</span>${Number(giveaway.booster_mult) > 1 ? `<span class="game-badge perk-badge">Boosters ${esc(giveaway.booster_mult)}×</span>` : ""}</span>
             <span class="status-badge ${status.className}">${esc(status.label)}</span>
           </div>
+          ${prizeImage ? `<img class="giveaway-prize-image" src="${esc(prizeImage)}" alt="${esc(giveaway.prize || "Giveaway prize")}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ""}
           <h3 class="prize-title">${esc(giveaway.prize || "Mystery prize")}</h3>
           <div class="host-line">${esc(giveaway.winners_count || 1)} winner${Number(giveaway.winners_count || 1) === 1 ? "" : "s"}${giveaway.host_id ? " · hosted by a community member" : ""}</div>
           <div class="countdown-row">
