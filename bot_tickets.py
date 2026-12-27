@@ -13,6 +13,38 @@ _TICKET_TYPES = {
     "appeal": ("Moderation Appeal", "Ask staff to review a moderation action."),
     "other": ("Other / Suggestion", "Share a different question or suggestion."),
 }
+_TICKET_FORM_FIELDS = {
+    "trade-help": {
+        "summary": ("Game / trade topic", "SAB or MM2 and the item or trade"),
+        "details": ("What trade help do you need?", "Describe the offer, issue, or question."),
+        "evidence": ("Listing / message link (optional)", "Link the trade listing or relevant message."),
+    },
+    "scam-report": {
+        "summary": ("Reported user or scam topic", "User ID, username, or short scam description"),
+        "details": ("What happened?", "Describe the suspected scam and what occurred."),
+        "evidence": ("Evidence link (optional)", "Link screenshots or relevant Discord messages."),
+    },
+    "giveaway-help": {
+        "summary": ("Giveaway or prize", "Name the giveaway or prize"),
+        "details": ("What is your giveaway question?", "Describe the entry, result, or prize issue."),
+        "evidence": ("Giveaway / screenshot link (optional)", "Link the giveaway post or screenshot."),
+    },
+    "server-roles": {
+        "summary": ("Channel or role affected", "Name the channel or role"),
+        "details": ("What server help do you need?", "Describe the access or role issue."),
+        "evidence": ("Screenshot / message link (optional)", "Link a relevant screenshot or message."),
+    },
+    "appeal": {
+        "summary": ("Moderation action or date", "Name the action and when it happened"),
+        "details": ("Why should staff review this?", "Explain your appeal and add relevant context."),
+        "evidence": ("Relevant evidence link (optional)", "Link relevant screenshots or messages."),
+    },
+    "other": {
+        "summary": ("Topic", "Briefly name your question or suggestion"),
+        "details": ("What would you like to share?", "Describe your question or suggestion."),
+        "evidence": ("Context link (optional)", "Add a helpful link or screenshot."),
+    },
+}
 _TICKET_TOPIC_PREFIX = "kingons-ticket|"
 _TICKET_CATEGORY_NAME = "Kingons Tickets"
 
@@ -84,24 +116,28 @@ def _ticket_overwrites(guild: discord.Guild, owner: discord.Member | None = None
 class TicketRequestModal(discord.ui.Modal):
     def __init__(self, ticket_type: str):
         label = _TICKET_TYPES[ticket_type][0]
+        fields = _TICKET_FORM_FIELDS[ticket_type]
         super().__init__(title=f"{label} · Kingons", timeout=300)
         self.ticket_type = ticket_type
+        self.summary_label, summary_placeholder = fields["summary"]
+        self.details_label, details_placeholder = fields["details"]
+        self.evidence_label, evidence_placeholder = fields["evidence"]
         self.summary = discord.ui.TextInput(
-            label="Short summary",
+            label=self.summary_label,
             max_length=100,
-            placeholder="One sentence is enough",
+            placeholder=summary_placeholder,
         )
         self.details = discord.ui.TextInput(
-            label="Details (no passwords or login codes)",
+            label=self.details_label,
             style=discord.TextStyle.paragraph,
             max_length=1200,
-            placeholder="Explain what happened and what help you need.",
+            placeholder=details_placeholder,
         )
         self.evidence = discord.ui.TextInput(
-            label="Evidence link (optional)",
+            label=self.evidence_label,
             max_length=500,
             required=False,
-            placeholder="Use a screenshot or Discord message link if relevant.",
+            placeholder=evidence_placeholder,
         )
         self.add_item(self.summary)
         self.add_item(self.details)
@@ -191,9 +227,9 @@ class TicketRequestModal(discord.ui.Modal):
             color=0xA795FF,
         )
         embed.add_field(name="Opened by", value=interaction.user.mention, inline=True)
-        embed.add_field(name="Summary", value=self.summary.value, inline=True)
+        embed.add_field(name=self.summary_label, value=self.summary.value, inline=True)
         if self.evidence.value:
-            embed.add_field(name="Evidence link", value=self.evidence.value, inline=False)
+            embed.add_field(name=self.evidence_label, value=self.evidence.value, inline=False)
         embed.set_footer(text="Keep replies in this private ticket. Never share passwords or login codes.")
         try:
             await channel.send(
