@@ -779,6 +779,7 @@ if __name__ == "__main__":
 from bot_ui import _has_v2, build_card_layout, build_legacy_giveaway_view, send_v2_or_embed
 import bot_events
 import bot_commands
+import bot_tickets
 
 if __name__ == "__main__":
     if not TOKEN:
