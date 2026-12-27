@@ -33,7 +33,10 @@
   "discord": {
     "invite_url": "",
     "guild_id": "",
+    "website_url": "https://sab-mm2-tradinggiveaways.onrender.com/",
+    "welcome_banner_url": "https://sab-mm2-tradinggiveaways.onrender.com/static/images/kingons-server-banner.gif",
     "channel_ids": {
+      "welcome": "1586773852183072878",
       "sab_trading": "1586773875574837480",
       "mm2_trading": "1586773877931905074"
     },
