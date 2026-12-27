@@ -92,7 +92,7 @@ class TicketRequestModal(discord.ui.Modal):
             placeholder="One sentence is enough",
         )
         self.details = discord.ui.TextInput(
-            label="Details (never include passwords or login codes)",
+            label="Details (no passwords or login codes)",
             style=discord.TextStyle.paragraph,
             max_length=1200,
             placeholder="Explain what happened and what help you need.",
