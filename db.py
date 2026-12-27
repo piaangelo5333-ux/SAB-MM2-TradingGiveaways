@@ -49,6 +49,7 @@ def init_schema(force: bool = False) -> None:
             channel_id TEXT NOT NULL,
             game TEXT NOT NULL DEFAULT 'MIXED',
             prize TEXT NOT NULL,
+            image_url TEXT,
             winners_count INTEGER NOT NULL DEFAULT 1,
             host_id TEXT NOT NULL,
             starts_at BIGINT NOT NULL DEFAULT 0,
@@ -157,6 +158,7 @@ def init_schema(force: bool = False) -> None:
                 for sql in statements:
                     cur.execute(sql)
                 cur.execute("ALTER TABLE giveaways ADD COLUMN IF NOT EXISTS starts_at BIGINT NOT NULL DEFAULT 0")
+                cur.execute("ALTER TABLE giveaways ADD COLUMN IF NOT EXISTS image_url TEXT")
             conn.commit()
     else:
         conn = _sqlite_conn()
@@ -166,6 +168,8 @@ def init_schema(force: bool = False) -> None:
             columns = {row["name"] for row in conn.execute("PRAGMA table_info(giveaways)")}
             if "starts_at" not in columns:
                 conn.execute("ALTER TABLE giveaways ADD COLUMN starts_at INTEGER NOT NULL DEFAULT 0")
+            if "image_url" not in columns:
+                conn.execute("ALTER TABLE giveaways ADD COLUMN image_url TEXT")
             conn.commit()
         finally:
             conn.close()
