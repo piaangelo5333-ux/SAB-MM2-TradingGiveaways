@@ -12,11 +12,42 @@
     let refreshing = false;
     let previousGiveaways = null;
     let ENTRY_INCREASES = new Set();
-    let countdownTimer = null;
+    let loaderTipTimer = null;
+    const LOADER_TIPS = [
+      "Finding the latest community drops",
+      "Checking the SAB and MM2 boards",
+      "Good trades start with clear offers",
+      "Never share passwords or login codes"
+    ];
 
     document.getElementById("brandAvatar").addEventListener("error", event => {
       event.currentTarget.hidden = true;
     }, { once: true });
+
+    const cursorLight = document.getElementById("cursorLight");
+    if (cursorLight &&
+      window.matchMedia("(hover: hover) and (pointer: fine)").matches &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      let pointerFramePending = false;
+      let pointerX = 0;
+      let pointerY = 0;
+      document.addEventListener("pointermove", event => {
+        if (event.pointerType !== "mouse") return;
+        pointerX = event.clientX;
+        pointerY = event.clientY;
+        if (pointerFramePending) return;
+        pointerFramePending = true;
+        window.requestAnimationFrame(() => {
+          document.documentElement.style.setProperty("--cursor-x", `${pointerX}px`);
+          document.documentElement.style.setProperty("--cursor-y", `${pointerY}px`);
+          cursorLight.classList.add("is-visible");
+          pointerFramePending = false;
+        });
+      });
+      document.addEventListener("pointerout", event => {
+        if (!event.relatedTarget) cursorLight.classList.remove("is-visible");
+      });
+    }
 
     const esc = value => String(value ?? "").replace(/[&<>"']/g, c =>
       ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c])
@@ -44,6 +75,25 @@
       el.classList.add("show");
       clearTimeout(toast.timer);
       toast.timer = setTimeout(() => el.classList.remove("show"), 2000);
+    }
+
+    function hidePageLoader() {
+      const loader = document.getElementById("pageLoader");
+      if (!loader || loader.dataset.dismissed === "true") return;
+      loader.dataset.dismissed = "true";
+      clearInterval(loaderTipTimer);
+      loader.classList.add("is-hidden");
+      setTimeout(() => { loader.hidden = true; }, 500);
+    }
+
+    function startLoaderTips() {
+      const tip = document.getElementById("loaderTip");
+      if (!tip) return;
+      loaderTipTimer = setInterval(() => {
+        if (document.getElementById("pageLoader").hidden) return;
+        const nextTip = (LOADER_TIPS.indexOf(tip.textContent) + 1) % LOADER_TIPS.length;
+        tip.textContent = LOADER_TIPS[nextTip];
+      }, 1350);
     }
 
     function loadSavedTrades() {
@@ -194,7 +244,7 @@
           <div class="featured-meta">
             <div class="feature-stat"><strong>${esc(featured.winners_count || 1)}</strong><span>lucky winner(s)</span></div>
             <div class="feature-stat"><strong class="feature-entry-count${featuredEntryClass}">${esc(featured.entries_count || 0)}</strong><span>entries so far</span></div>
-            <div class="feature-stat"><strong class="countdown-value" data-countdown="${esc(featured.ends_at)}">${durationLabel(featured.ends_at)}</strong><span>until it closes</span></div>
+            <div class="feature-stat"><strong class="countdown-value" data-countdown="${esc(featured.ends_at)}" data-countdown-closing="true">${durationLabel(featured.ends_at)}</strong><span>until it closes</span></div>
           </div>
           <div class="featured-actions">
             ${link ? `<a class="button primary" href="${esc(link)}" target="_blank" rel="noopener noreferrer"><svg class="icon"><use href="#i-discord"/></svg>Enter in Discord</a>` : `<span class="button secondary"><svg class="icon"><use href="#i-discord"/></svg>Enter in Discord</span>`}
@@ -227,6 +277,9 @@
       const status = giveawayStatus(giveaway);
       const active = liveGiveaway(giveaway);
       const upcoming = upcomingGiveaway(giveaway);
+      const createdAt = Number(giveaway.created_at) || 0;
+      const now = Date.now() / 1000;
+      const isNew = createdAt > 0 && createdAt <= now && now - createdAt <= 86400;
       const entries = Math.max(0, Number(giveaway.entries_count) || 0);
       const activity = active && maxEntries ? Math.max(5, Math.round(entries / maxEntries * 100)) : 0;
       const winnerCount = Math.max(0, Number(giveaway.winner_count_announced) || 0);
@@ -234,7 +287,7 @@
       const prizeImage = safeHttpUrl(giveaway.image_url);
       const countdownTarget = upcoming ? giveaway.starts_at : giveaway.ends_at;
       const timeLabel = active
-        ? `<span class="countdown-value" data-countdown="${esc(countdownTarget)}">${durationLabel(countdownTarget)}</span>`
+        ? `<span class="countdown-value" data-countdown="${esc(countdownTarget)}" data-countdown-closing="true">${durationLabel(countdownTarget)}</span>`
         : upcoming && Number(countdownTarget) > 0
           ? `<span class="countdown-value" data-countdown="${esc(countdownTarget)}">${durationLabel(countdownTarget)}</span>`
           : `<span class="countdown-value">${upcoming ? "Scheduled" : relativeTime(giveaway.updated_at)}</span>`;
@@ -249,7 +302,7 @@
       return `
         <article class="giveaway-card${lastCall ? " last-call-card" : ""}" style="animation-delay:${Math.min(index,8) * 35}ms">
           <div class="card-top">
-            <span style="display:inline-flex;gap:6px;flex-wrap:wrap"><span class="game-badge">${esc(gameName(giveaway.game))}</span>${Number(giveaway.booster_mult) > 1 ? `<span class="game-badge perk-badge">Boosters ${esc(giveaway.booster_mult)}×</span>` : ""}</span>
+            <span style="display:inline-flex;gap:6px;flex-wrap:wrap"><span class="game-badge">${esc(gameName(giveaway.game))}</span>${Number(giveaway.booster_mult) > 1 ? `<span class="game-badge perk-badge">Boosters ${esc(giveaway.booster_mult)}×</span>` : ""}${isNew ? `<span class="new-badge">NEW</span>` : ""}</span>
             <span class="status-badge ${status.className}">${esc(status.label)}</span>
           </div>
           ${prizeImage ? `<img class="giveaway-prize-image" src="${esc(prizeImage)}" alt="${esc(giveaway.prize || "Giveaway prize")}" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ""}
@@ -321,7 +374,7 @@
       const url = safeHttpUrl(trade.discord_url);
       const isSaved = SAVED_TRADES.has(id);
       return `
-        <article class="trade-card">
+        <article class="trade-card trade-game-${game.toLowerCase()}">
           <div class="card-top">
             <span class="game-badge">${esc(game)}</span>
             <span class="status-badge ${status === "active" ? "status-live" : "status-ended"}">${statusLabel}</span>
@@ -366,7 +419,7 @@
         const target = Number(el.dataset.countdown);
         const remaining = target - Date.now() / 1000;
         el.textContent = durationLabel(target);
-        el.classList.toggle("countdown-urgent", remaining > 0 && remaining <= 300);
+        el.classList.toggle("countdown-urgent", el.dataset.countdownClosing === "true" && remaining > 0 && remaining <= 300);
       });
     }
 
@@ -478,7 +531,9 @@
         document.getElementById("syncMeta").textContent = STATE.sync && STATE.sync.last_sync
           ? `Last updated ${relativeTime(STATE.sync.last_sync)}`
           : "Waiting for bot updates";
+        hidePageLoader();
       } catch (error) {
+        hidePageLoader();
         document.getElementById("syncDot").className = "status-dot offline";
         document.getElementById("syncTitle").textContent = "Connection lost";
         document.getElementById("syncMeta").textContent = "Retrying automatically";
@@ -587,6 +642,8 @@
     });
 
     setView(VIEW);
+    startLoaderTips();
+    setTimeout(hidePageLoader, 4500);
     setInterval(updateCountdowns, 1000);
     refresh();
     setInterval(refresh, 30000);
