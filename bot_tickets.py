@@ -2,7 +2,7 @@ import re
 
 import discord
 
-from bot import bot
+from bot import CFG, bot
 
 
 _TICKET_TYPES = {
@@ -15,6 +15,24 @@ _TICKET_TYPES = {
 }
 _TICKET_TOPIC_PREFIX = "kingons-ticket|"
 _TICKET_CATEGORY_NAME = "Kingons Tickets"
+
+
+def _ticket_category_for_guild(
+    guild: discord.Guild,
+    configured_id: object,
+) -> discord.CategoryChannel | None:
+    if configured_id is None or not str(configured_id).strip():
+        return discord.utils.get(guild.categories, name=_TICKET_CATEGORY_NAME)
+
+    try:
+        category_id = int(configured_id)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("discord.category_ids.tickets must be a numeric category ID.") from exc
+
+    category = discord.utils.get(guild.categories, id=category_id)
+    if category is None:
+        raise ValueError("The configured ticket category ID was not found in this server.")
+    return category
 
 
 def _ticket_topic(owner_id: int, ticket_type: str, status: str = "open") -> str:
@@ -95,6 +113,7 @@ class TicketRequestModal(discord.ui.Modal):
             await interaction.response.send_message("Tickets can only be opened in the Kingons server.", ephemeral=True)
             return
 
+        await interaction.response.defer(ephemeral=True, thinking=True)
         ticket_type = self.ticket_type
         existing = next(
             (
@@ -109,21 +128,32 @@ class TicketRequestModal(discord.ui.Modal):
             None,
         )
         if existing:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 f"You already have an open ticket for this topic: {existing.mention}",
                 ephemeral=True,
             )
             return
 
         if not guild.me or not guild.me.guild_permissions.manage_channels:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 "The bot needs Manage Channels permission to create private tickets. Please notify a server admin.",
                 ephemeral=True,
             )
             return
 
-        await interaction.response.defer(ephemeral=True, thinking=True)
-        category = discord.utils.get(guild.categories, name=_TICKET_CATEGORY_NAME)
+        try:
+            category = _ticket_category_for_guild(
+                guild,
+                CFG.get("discord", {}).get("category_ids", {}).get("tickets"),
+            )
+        except ValueError as exc:
+            await interaction.followup.send(
+                "The ticket category is misconfigured or unavailable. Please notify a server admin.",
+                ephemeral=True,
+            )
+            print(f"[ticket] {exc} Guild {guild.id}.")
+            return
+
         try:
             if not category:
                 category = await guild.create_category(
