@@ -6,6 +6,20 @@ from discord.ext import commands
 
 from bot import API_URL, BOT_SYNC_SECRET, CFG, COLOR_SAB, COLOR_WARN, _has_v2, bot, send_v2_or_embed
 
+
+def _configured_text_channel(guild: discord.Guild, key: str):
+    channel_ids = CFG.get("discord", {}).get("channel_ids", {})
+    configured_id = str(channel_ids.get(key, "")).strip()
+    if configured_id:
+        if not configured_id.isdigit():
+            return None
+        channel = guild.get_channel(int(configured_id))
+        return channel if channel in guild.text_channels else None
+
+    channel_name = CFG.get("channels", {}).get(key, "")
+    return discord.utils.get(guild.text_channels, name=channel_name) if channel_name else None
+
+
 @bot.event
 async def on_ready():
     print(f"Online: {bot.user} ({bot.user.id}) | V2={_has_v2()} | Postgres={db.IS_POSTGRES} | Sync={bool(API_URL and BOT_SYNC_SECRET)}")
@@ -14,11 +28,14 @@ async def on_ready():
     for guild in bot.guilds:
         if guild.id in bot.config_reported_guilds:
             continue
+        channel_ids = CFG.get("discord", {}).get("channel_ids", {})
         missing_channels = [
-            CFG["channels"][key]
+            f"{CFG['channels'].get(key, key)} (ID {channel_ids[key]})"
+            if str(channel_ids.get(key, "")).strip()
+            else CFG["channels"].get(key, key)
             for key in channel_keys
-            if CFG["channels"].get(key)
-            and not discord.utils.get(guild.text_channels, name=CFG["channels"][key])
+            if (CFG["channels"].get(key) or channel_ids.get(key))
+            and not _configured_text_channel(guild, key)
         ]
         missing_roles = [
             CFG["roles"][key]
@@ -37,18 +54,15 @@ async def on_ready():
 
 @bot.event
 async def on_member_join(member: discord.Member):
-    ch = discord.utils.get(member.guild.text_channels, name=CFG["channels"]["welcome"])
+    ch = _configured_text_channel(member.guild, "welcome")
     if ch:
-        sab_channel = discord.utils.get(member.guild.text_channels, name=CFG["channels"]["sab_trading"])
-        mm2_channel = discord.utils.get(member.guild.text_channels, name=CFG["channels"]["mm2_trading"])
-        giveaway_channel = discord.utils.get(
-            member.guild.text_channels,
-            name=CFG["channels"].get("giveaways", ""),
-        )
+        sab_channel = _configured_text_channel(member.guild, "sab_trading")
+        mm2_channel = _configured_text_channel(member.guild, "mm2_trading")
+        giveaway_channel = _configured_text_channel(member.guild, "giveaways")
         trading_channels = [channel.mention for channel in (sab_channel, mm2_channel) if channel]
         welcome_lines = [
-            f"◈ {member.mention} joined **{member.guild.name}**",
-            "⇄ Trading is direct: head to the right channel and message the other member.",
+            f"◈ Welcome to **{member.guild.name}**, {member.mention}!",
+            "A community for SAB and MM2 trading, giveaways, and players.",
         ]
         if trading_channels:
             welcome_lines.append("※ Trading channels — " + "  •  ".join(trading_channels))
@@ -56,13 +70,18 @@ async def on_member_join(member: discord.Member):
             welcome_lines.append(f"✧ Giveaways — {giveaway_channel.mention}")
         else:
             welcome_lines.append("✧ Keep an eye on the server for the next giveaway.")
-        welcome_lines.append(f"✧ **Roster** — `{member.guild.member_count}`")
+        website_url = str(CFG.get("discord", {}).get("website_url", "")).strip()
+        if website_url:
+            welcome_lines.append(f"🌐 [Explore the KINGONS website]({website_url})")
+        welcome_lines.append("🔒 Trade safely. KINGONS staff do not broker or guarantee trades; follow both games' rules.")
+        welcome_lines.append(f"✧ **Community size** — `{member.guild.member_count}`")
         await send_v2_or_embed(
             ch,
             "WELCOME TO KINGONS",
             welcome_lines,
             COLOR_SAB,
             "Giveaways · Trading · Community",
+            image_url=CFG.get("discord", {}).get("welcome_banner_url"),
         )
     watch = db.fetch_one("SELECT reason FROM watchlist WHERE user_id=?", (str(member.id),))
     if watch:
