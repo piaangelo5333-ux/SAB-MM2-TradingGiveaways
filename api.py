@@ -210,7 +210,7 @@ async def sync_from_bot(request: Request, x_signature: Optional[str] = Header(de
         existing = db.fetch_one("SELECT message_id FROM giveaways WHERE message_id=?", (str(data["message_id"]),))
         if existing:
             db.execute(
-                "UPDATE giveaways SET status=?, entries_json=?, winners_json=?, updated_at=?, starts_at=?, booster_mult=? WHERE message_id=?",
+                "UPDATE giveaways SET status=?, entries_json=?, winners_json=?, updated_at=?, starts_at=?, booster_mult=?, image_url=COALESCE(?, image_url) WHERE message_id=?",
                 (
                     data.get("status", "open"),
                     entries_json,
@@ -218,20 +218,22 @@ async def sync_from_bot(request: Request, x_signature: Optional[str] = Header(de
                     now,
                     int(data.get("starts_at", 0)),
                     max(1, int(data.get("booster_mult", 1))),
+                    data.get("image_url"),
                     str(data["message_id"]),
                 ),
             )
         else:
             db.execute(
                 """
-                INSERT INTO giveaways (message_id, channel_id, game, prize, winners_count, host_id, starts_at, ends_at, status, booster_mult, entries_json, winners_json, updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO giveaways (message_id, channel_id, game, prize, image_url, winners_count, host_id, starts_at, ends_at, status, booster_mult, entries_json, winners_json, updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     str(data["message_id"]),
                     str(data.get("channel_id", "")),
                     data.get("game", "MIXED"),
                     data.get("prize", ""),
+                    data.get("image_url"),
                     int(data.get("winners_count", 1)),
                     str(data.get("host_id", "")),
                     int(data.get("starts_at", 0)),
