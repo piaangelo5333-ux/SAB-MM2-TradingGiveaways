@@ -36,6 +36,9 @@
     "channel_ids": {
       "sab_trading": "1586773875574837480",
       "mm2_trading": "1586773877931905074"
+    },
+    "category_ids": {
+      "tickets": "1586773888635764850"
     }
   }
 }
