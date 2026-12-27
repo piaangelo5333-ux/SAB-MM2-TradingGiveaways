@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 import bot as hub_bot
 import db
@@ -72,6 +73,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Kingons Hub API", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory="static"), name="static")
 
 
 def _http_url(value: Any) -> str:
