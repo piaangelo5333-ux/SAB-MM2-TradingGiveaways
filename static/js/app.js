@@ -1,6 +1,13 @@
-let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
+    const PAGE_PARAMS = new URLSearchParams(window.location.search);
+    const SAVED_TRADES_KEY = "kingons:saved-trades";
+    let STATE = { giveaways: [], trades: [], audits: [], sync: {}, community: {} };
     let FILTER = "live";
-    let VIEW = "giveaways";
+    let VIEW = PAGE_PARAMS.get("view") === "trades" ? "trades" : "giveaways";
+    let TRADE_QUERY = PAGE_PARAMS.get("q") || "";
+    let TRADE_GAME = ["SAB", "MM2"].includes(PAGE_PARAMS.get("game")) ? PAGE_PARAMS.get("game") : "all";
+    let TRADE_STATUS = ["completed", "all"].includes(PAGE_PARAMS.get("status")) ? PAGE_PARAMS.get("status") : "active";
+    let FAVORITES_ONLY = PAGE_PARAMS.get("saved") === "1";
+    let SAVED_TRADES = loadSavedTrades();
     let loaded = false;
     let refreshing = false;
     let previousGiveaways = null;
@@ -37,6 +44,52 @@ let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
       el.classList.add("show");
       clearTimeout(toast.timer);
       toast.timer = setTimeout(() => el.classList.remove("show"), 2000);
+    }
+
+    function loadSavedTrades() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SAVED_TRADES_KEY) || "[]");
+        return new Set(Array.isArray(saved) ? saved.map(String) : []);
+      } catch (error) {
+        console.warn("Saved trades could not be loaded from this browser.", error);
+        return new Set();
+      }
+    }
+
+    function saveSavedTrades() {
+      try {
+        localStorage.setItem(SAVED_TRADES_KEY, JSON.stringify([...SAVED_TRADES]));
+        return true;
+      } catch (error) {
+        console.error("Saved trades could not be stored in this browser.", error);
+        return false;
+      }
+    }
+
+    function updateTradeUrl() {
+      const url = new URL(window.location.href);
+      url.searchParams.set("view", "trades");
+      for (const [key, value, defaultValue] of [
+        ["q", TRADE_QUERY.trim(), ""],
+        ["game", TRADE_GAME, "all"],
+        ["status", TRADE_STATUS, "active"],
+        ["saved", FAVORITES_ONLY ? "1" : "", ""]
+      ]) {
+        if (value && value !== defaultValue) url.searchParams.set(key, value);
+        else url.searchParams.delete(key);
+      }
+      window.history.replaceState({}, "", url);
+      return url;
+    }
+
+    async function copyText(value, successMessage) {
+      try {
+        await navigator.clipboard.writeText(value);
+        toast(successMessage);
+      } catch (error) {
+        console.error("Clipboard write failed.", error);
+        toast("Copy failed. Check your browser clipboard permission.");
+      }
     }
 
     function durationLabel(seconds) {
@@ -176,7 +229,7 @@ let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
       const upcoming = upcomingGiveaway(giveaway);
       const entries = Math.max(0, Number(giveaway.entries_count) || 0);
       const activity = active && maxEntries ? Math.max(5, Math.round(entries / maxEntries * 100)) : 0;
-      const winners = Array.isArray(giveaway.winners) ? giveaway.winners : [];
+      const winnerCount = Math.max(0, Number(giveaway.winner_count_announced) || 0);
       const messageUrl = safeHttpUrl(giveaway.discord_url);
       const prizeImage = safeHttpUrl(giveaway.image_url);
       const countdownTarget = upcoming ? giveaway.starts_at : giveaway.ends_at;
@@ -185,13 +238,13 @@ let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
         : upcoming && Number(countdownTarget) > 0
           ? `<span class="countdown-value" data-countdown="${esc(countdownTarget)}">${durationLabel(countdownTarget)}</span>`
           : `<span class="countdown-value">${upcoming ? "Scheduled" : relativeTime(giveaway.updated_at)}</span>`;
-      const winnerLabel = winners.length
-        ? `Winner${winners.length > 1 ? "s" : ""}: ${winners.map(id => `#${String(id).slice(-4)}`).join(", ")}`
+      const winnerLabel = winnerCount
+        ? "Winner announced · see Discord"
         : status.label === "No entries" ? "No valid entries" : "";
       const lastCall = active && Number(giveaway.ends_at) - Date.now() / 1000 <= 300;
       const entryClass = ENTRY_INCREASES.has(String(giveaway.message_id)) ? " entry-updated" : "";
-      const resultNote = !active && !upcoming && winners.length && messageUrl
-        ? `<div class="result-note">Congratulations to the winner${winners.length > 1 ? "s" : ""}! See the verified result in Discord.</div>`
+      const resultNote = !active && !upcoming && winnerCount && messageUrl
+        ? `<div class="result-note">Congratulations to the winner${winnerCount > 1 ? "s" : ""}! See the verified result in Discord.</div>`
         : "";
       return `
         <article class="giveaway-card${lastCall ? " last-call-card" : ""}" style="animation-delay:${Math.min(index,8) * 35}ms">
@@ -210,7 +263,10 @@ let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
           ${active ? `<div class="entry-track" role="progressbar" aria-label="Entry activity relative to current giveaways" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${activity}"><div class="entry-fill${entryClass}" style="width:${activity}%"></div></div>` : ""}
           <div class="card-bottom">
             <span class="winner-line">${esc(winnerLabel)}</span>
-            ${messageUrl ? `<a class="discord-link" href="${esc(messageUrl)}" target="_blank" rel="noopener noreferrer">${active ? "View in Discord" : "Verify result"}<svg class="icon"><use href="#i-arrow"/></svg></a>` : ""}
+            <span class="card-actions">
+              <button class="text-action" type="button" data-copy-giveaway="${esc(giveaway.message_id)}">Copy details</button>
+              ${messageUrl ? `<a class="discord-link" href="${esc(messageUrl)}" target="_blank" rel="noopener noreferrer">${active ? "View in Discord" : "Verify result"}<svg class="icon"><use href="#i-arrow"/></svg></a>` : ""}
+            </span>
           </div>
           ${resultNote}
         </article>
@@ -247,16 +303,62 @@ let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
     }
 
     function renderActivity() {
-      const reports = Array.isArray(STATE.reports) ? STATE.reports : [];
       const audits = Array.isArray(STATE.audits) ? STATE.audits : [];
-      const activity = [
-        ...reports.map(r => ({ type: "Community report", text: `Report involving member ${r.target_id || "unknown"} · ${r.reason || "No details provided"}`, time:r.created_at })),
-        ...audits.map(a => ({ type: String(a.action || "System update").replace(/_/g," "), text:a.target || "Community system event", time:a.created_at }))
-      ].sort((a,b) => Number(b.time || 0) - Number(a.time || 0));
+      const activity = audits
+        .map(event => ({ type: "Community update", text: String(event.action || "A community event was updated"), time: event.created_at }))
+        .sort((a,b) => Number(b.time || 0) - Number(a.time || 0));
       document.getElementById("navActivity").textContent = activity.length;
       document.getElementById("activityGrid").innerHTML = activity.length
         ? activity.map(event => `<article class="activity-card"><div class="activity-top"><span>${esc(event.type)}</span><time>${esc(relativeTime(event.time))}</time></div><div class="activity-text">${esc(event.text)}</div></article>`).join("")
         : emptyState("All quiet around here", "Recent community and bot activity will show up here.", "i-activity");
+    }
+
+    function renderTradeCard(trade) {
+      const id = String(trade.message_id || "");
+      const game = gameName(trade.game);
+      const status = String(trade.status || "active").toLowerCase();
+      const statusLabel = status === "active" ? "Open" : status === "completed" ? "Completed" : "Expired";
+      const url = safeHttpUrl(trade.discord_url);
+      const isSaved = SAVED_TRADES.has(id);
+      return `
+        <article class="trade-card">
+          <div class="card-top">
+            <span class="game-badge">${esc(game)}</span>
+            <span class="status-badge ${status === "active" ? "status-live" : "status-ended"}">${statusLabel}</span>
+          </div>
+          <h3 class="trade-member">${esc(trade.username || "Community member")}</h3>
+          <div class="trade-detail"><span>Offering</span><p>${esc(trade.offering || "Not specified")}</p></div>
+          <div class="trade-detail"><span>Looking for</span><p>${esc(trade.wanting || "Not specified")}</p></div>
+          <div class="trade-meta">Updated ${esc(relativeTime(trade.last_bump || trade.created_at))}</div>
+          <div class="trade-card-actions">
+            <button class="text-action" type="button" data-favorite-trade="${esc(id)}" aria-pressed="${isSaved}">${isSaved ? "Saved" : "Save"}</button>
+            <button class="text-action" type="button" data-copy-trade="${esc(id)}">Copy post</button>
+            ${url ? `<a class="discord-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open in Discord<svg class="icon"><use href="#i-arrow"/></svg></a>` : ""}
+          </div>
+        </article>
+      `;
+    }
+
+    function renderTrades() {
+      const trades = Array.isArray(STATE.trades) ? STATE.trades : [];
+      const query = TRADE_QUERY.trim().toLowerCase();
+      const visible = trades.filter(trade => {
+        const status = String(trade.status || "active").toLowerCase();
+        const matchesStatus = TRADE_STATUS === "all" || status === TRADE_STATUS;
+        const matchesGame = TRADE_GAME === "all" || String(trade.game || "").toUpperCase() === TRADE_GAME;
+        const matchesSaved = !FAVORITES_ONLY || SAVED_TRADES.has(String(trade.message_id || ""));
+        const haystack = [trade.username, trade.game, trade.offering, trade.wanting].join(" ").toLowerCase();
+        return matchesStatus && matchesGame && matchesSaved && haystack.includes(query);
+      }).sort((a, b) => Number(b.last_bump || b.created_at) - Number(a.last_bump || a.created_at));
+      const activeCount = trades.filter(trade => String(trade.status).toLowerCase() === "active").length;
+      document.getElementById("navTrades").textContent = activeCount;
+      document.getElementById("tradeGrid").innerHTML = visible.length
+        ? visible.map(renderTradeCard).join("")
+        : emptyState(
+          FAVORITES_ONLY ? "No saved listings match" : "No trades found",
+          FAVORITES_ONLY ? "Save a listing to keep it here in this browser." : "Try another search or check back when new listings are posted.",
+          "i-trade"
+        );
     }
 
     function updateCountdowns() {
@@ -302,7 +404,7 @@ let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
       const before = new Map(previous.map(g => [String(g.message_id), g]));
       const announced = next.find(g => {
         const old = before.get(String(g.message_id));
-        return old && old.status === "open" && g.status !== "open" && Array.isArray(g.winners) && g.winners.length > 0;
+        return old && old.status === "open" && g.status !== "open" && Number(g.winner_count_announced) > 0;
       });
       if (!announced) return;
       toast(safeHttpUrl(announced.discord_url)
@@ -334,7 +436,12 @@ let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
       });
       document.getElementById("giveawayView").classList.toggle("active", view === "giveaways");
       document.getElementById("activityView").classList.toggle("active", view === "activity");
-      document.getElementById("pageTitle").textContent = view === "giveaways" ? "Giveaways" : "Activity";
+      document.getElementById("tradeView").classList.toggle("active", view === "trades");
+      document.getElementById("pageTitle").textContent = view === "giveaways" ? "Giveaways" : view === "trades" ? "Trades" : "Activity";
+      const url = new URL(window.location.href);
+      if (view === "trades") url.searchParams.set("view", "trades");
+      else url.searchParams.delete("view");
+      window.history.replaceState({}, "", url);
     }
 
     async function refresh() {
@@ -349,7 +456,7 @@ let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
         if (!data || !Array.isArray(data.giveaways)) throw new Error("Dashboard returned invalid giveaway data");
         const nextGiveaways = data.giveaways.map(g => ({
           ...g,
-          winners: Array.isArray(g.winners) ? g.winners : []
+          winner_count_announced: Math.max(0, Number(g.winner_count_announced) || 0)
         }));
         const previousById = new Map((previousGiveaways || []).map(g => [String(g.message_id), g]));
         ENTRY_INCREASES = new Set(nextGiveaways
@@ -362,6 +469,7 @@ let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
         STATE = { ...STATE, ...data, giveaways: nextGiveaways };
         configureCommunityLinks(STATE.community || {});
         renderGiveaways();
+        renderTrades();
         renderActivity();
         loaded = true;
         const fresh = Boolean(STATE.sync && STATE.sync.fresh);
@@ -397,6 +505,74 @@ let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
       if (loaded) renderGiveaways();
     }));
     document.getElementById("refreshBtn").addEventListener("click", refresh);
+    document.getElementById("tradeSearch").value = TRADE_QUERY;
+    document.getElementById("tradeGameFilter").value = TRADE_GAME;
+    document.getElementById("tradeStatusFilter").value = TRADE_STATUS;
+    document.getElementById("favoriteTradesBtn").classList.toggle("active", FAVORITES_ONLY);
+    document.getElementById("favoriteTradesBtn").setAttribute("aria-pressed", String(FAVORITES_ONLY));
+    document.getElementById("tradeSearch").addEventListener("input", event => {
+      TRADE_QUERY = event.currentTarget.value;
+      updateTradeUrl();
+      renderTrades();
+    });
+    document.getElementById("tradeGameFilter").addEventListener("change", event => {
+      TRADE_GAME = event.currentTarget.value;
+      updateTradeUrl();
+      renderTrades();
+    });
+    document.getElementById("tradeStatusFilter").addEventListener("change", event => {
+      TRADE_STATUS = event.currentTarget.value;
+      updateTradeUrl();
+      renderTrades();
+    });
+    document.getElementById("favoriteTradesBtn").addEventListener("click", event => {
+      FAVORITES_ONLY = !FAVORITES_ONLY;
+      event.currentTarget.classList.toggle("active", FAVORITES_ONLY);
+      event.currentTarget.setAttribute("aria-pressed", String(FAVORITES_ONLY));
+      updateTradeUrl();
+      renderTrades();
+    });
+    document.getElementById("shareTradeFiltersBtn").addEventListener("click", async () => {
+      setView("trades");
+      await copyText(updateTradeUrl().href, "Trade filters link copied");
+    });
+    document.getElementById("copyTradeTemplateBtn").addEventListener("click", () => {
+      copyText("Game: \nOffering: \nLooking for: \nPlease reply in the trade channel before sending a DM.", "Trade post template copied");
+    });
+    document.addEventListener("click", event => {
+      const favoriteButton = event.target.closest("[data-favorite-trade]");
+      if (favoriteButton) {
+        const id = String(favoriteButton.dataset.favoriteTrade);
+        const wasSaved = SAVED_TRADES.has(id);
+        if (wasSaved) SAVED_TRADES.delete(id);
+        else SAVED_TRADES.add(id);
+        if (!saveSavedTrades()) {
+          if (wasSaved) SAVED_TRADES.add(id);
+          else SAVED_TRADES.delete(id);
+          toast("Your browser couldn't save this listing.");
+          return;
+        }
+        renderTrades();
+        return;
+      }
+      const copyTradeButton = event.target.closest("[data-copy-trade]");
+      if (copyTradeButton) {
+        const trade = STATE.trades.find(item => String(item.message_id) === String(copyTradeButton.dataset.copyTrade));
+        if (trade) copyText(
+          `${gameName(trade.game)} trade\nOffering: ${trade.offering || "Not specified"}\nLooking for: ${trade.wanting || "Not specified"}\nPosted by: ${trade.username || "Community member"}\n${safeHttpUrl(trade.discord_url)}`,
+          "Trade post copied"
+        );
+        return;
+      }
+      const copyGiveawayButton = event.target.closest("[data-copy-giveaway]");
+      if (copyGiveawayButton) {
+        const giveaway = STATE.giveaways.find(item => String(item.message_id) === String(copyGiveawayButton.dataset.copyGiveaway));
+        if (giveaway) copyText(
+          `${gameName(giveaway.game)} giveaway: ${giveaway.prize || "Mystery prize"}\n${Number(giveaway.winners_count || 1)} winner(s)\n${safeHttpUrl(giveaway.discord_url)}`,
+          "Giveaway details copied"
+        );
+      }
+    });
     document.getElementById("exportBtn").addEventListener("click", () => {
       const url = URL.createObjectURL(new Blob([JSON.stringify(STATE, null, 2)], { type:"application/json" }));
       const link = document.createElement("a");
@@ -410,6 +586,7 @@ let STATE = { giveaways: [], reports: [], audits: [], sync: {}, community: {} };
       if (event.target.closest("[data-retry]")) refresh();
     });
 
+    setView(VIEW);
     setInterval(updateCountdowns, 1000);
     refresh();
     setInterval(refresh, 30000);
