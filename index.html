@@ -10,6 +10,16 @@
   <link rel="stylesheet" href="/static/css/app.css">
 </head>
 <body>
+  <div class="cinematic-backdrop" aria-hidden="true"></div>
+  <div id="cursorLight" class="cursor-light" aria-hidden="true"></div>
+  <div id="pageLoader" class="page-loader" role="status" aria-live="polite">
+    <div class="loader-card">
+      <span class="loader-mark"><svg class="icon"><use href="#i-king"/></svg><span class="loader-crown" aria-hidden="true">♛</span></span>
+      <strong class="loader-brand" aria-hidden="true"><span>K</span><span>I</span><span>N</span><span>G</span><span>O</span><span>N</span><span>S</span></strong>
+      <span id="loaderTip" class="loader-copy" aria-live="off">Opening the community hub</span>
+      <span class="loader-track" aria-hidden="true"><span></span></span>
+    </div>
+  </div>
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">
     <symbol id="i-king" viewBox="0 0 32 32"><path d="M5 24V8l7 8 4-9 4 9 7-8v16H5Z"/><path d="M9 28h14"/></symbol>
     <symbol id="i-gift" viewBox="0 0 24 24"><path d="M20 12v9H4v-9M2 7h20v5H2zM12 7v14"/><path d="M12 7H7.5a2.5 2.5 0 1 1 2.5-2.5C10 6 12 7 12 7Zm0 0h4.5a2.5 2.5 0 1 0-2.5-2.5C14 6 12 7 12 7Z"/></symbol>
@@ -28,7 +38,8 @@
     <aside class="sidebar">
       <a class="brand" href="#" aria-label="Kingons home">
         <span class="brand-mark"><svg class="icon"><use href="#i-king"/></svg><img id="brandAvatar" class="brand-avatar" src="https://images-ext-1.discordapp.net/external/25s5ccVgVIhoVHl6jCaZ88WV1htbyJaB1X6dluoo-A8/https/cdn.discordapp.com/icons/1511711133860368414/e779a7671b0f16baceff24d454cd741e.webp?format=webp" alt="" aria-hidden="true" decoding="async" /></span>
-        <span class="brand-copy"><span class="brand-name">KINGONS</span><span class="brand-sub">Giveaways · Trading</span></span>
+        <span class="brand-crown" aria-hidden="true">♛</span>
+        <span class="brand-copy"><span class="brand-name" aria-hidden="true"><span>K</span><span>I</span><span>N</span><span>G</span><span>O</span><span>N</span><span>S</span></span><span class="brand-sub">Giveaways · Trading</span></span>
       </a>
       <div class="nav-label">Community</div>
       <nav class="nav" aria-label="Main navigation">
