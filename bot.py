@@ -6,7 +6,8 @@ import os
 import random
 import re
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 import aiohttp
 import discord
@@ -24,6 +25,35 @@ if not API_URL:
     if render_url.startswith(("http://", "https://")):
         API_URL = f"{render_url}/api/sync"
 BOT_SYNC_SECRET = os.getenv("BOT_SYNC_SECRET", "").strip()
+
+
+def normalize_prize_image_url(value: Optional[str]) -> Optional[str]:
+    if value is None or not value.strip():
+        return None
+    image_url = value.strip()
+    if len(image_url) > 2048 or any(char.isspace() for char in image_url):
+        raise ValueError("Use a public HTTPS image link without spaces.")
+    try:
+        parsed = urlsplit(image_url)
+        hostname = parsed.hostname
+    except ValueError as exc:
+        raise ValueError("That image link is invalid.") from exc
+    if parsed.scheme != "https" or not hostname or parsed.username or parsed.password:
+        raise ValueError("Use a public HTTPS image link.")
+    return image_url
+
+
+def split_giveaway_prize_and_image(value: str) -> Tuple[str, Optional[str]]:
+    marker = re.search(r"\s+--image\s+", value, re.IGNORECASE)
+    if not marker:
+        return value.strip(), None
+    prize = value[:marker.start()].strip()
+    if not prize:
+        raise ValueError("Add the prize name before `--image`.")
+    image_url = normalize_prize_image_url(value[marker.end():])
+    if not image_url:
+        raise ValueError("Add a public HTTPS image link after `--image`.")
+    return prize, image_url
 
 
 def load_config() -> dict:
@@ -170,6 +200,7 @@ async def handle_giveaway_entry(interaction: discord.Interaction) -> None:
             footer="Live Giveaway",
             mode="giveaway",
             entry_count=len(entries),
+            image_url=giveaway.get("image_url"),
         )
         if _has_v2()
         else build_legacy_giveaway_view(entry_count=len(entries))
@@ -197,6 +228,7 @@ async def handle_giveaway_entry(interaction: discord.Interaction) -> None:
             "channel_id": str(interaction.channel.id),
             "game": giveaway["game"],
             "prize": giveaway["prize"],
+            "image_url": giveaway.get("image_url"),
             "winners_count": giveaway["winners_count"],
             "host_id": giveaway["host_id"],
             "starts_at": giveaway["starts_at"],
@@ -212,8 +244,8 @@ async def handle_giveaway_entry(interaction: discord.Interaction) -> None:
 def _has_v2() -> bool:
     return all(
         hasattr(discord.ui, attr)
-        for attr in ("LayoutView", "Container", "Section", "TextDisplay", "Separator", "ActionRow")
-    )
+        for attr in ("LayoutView", "Container", "Section", "TextDisplay", "Separator", "ActionRow", "MediaGallery")
+    ) and hasattr(discord, "MediaGalleryItem")
 
 
 def _sep() -> "discord.ui.Separator":
@@ -230,6 +262,7 @@ def build_card_layout(
     custom_prefix: str = "hub",
     mode: str = "none",
     entry_count: int = 0,
+    image_url: Optional[str] = None,
 ) -> "discord.ui.LayoutView":
     view = discord.ui.LayoutView(timeout=None)
     children: List[discord.ui.Item] = [
@@ -237,6 +270,13 @@ def build_card_layout(
         _sep(),
         discord.ui.TextDisplay(f"-# KINGONS HUB  •  {footer}"),
     ]
+    if image_url:
+        children.insert(
+            1,
+            discord.ui.MediaGallery(
+                discord.MediaGalleryItem(media=image_url, description=header[:250])
+            ),
+        )
 
     if mode == "verify":
         row = discord.ui.ActionRow()
@@ -428,14 +468,25 @@ async def send_v2_or_embed(
     content: Optional[str] = None,
     mode: str = "none",
     entry_count: int = 0,
+    image_url: Optional[str] = None,
 ):
     if _has_v2():
-        layout = build_card_layout(header, lines, accent_color, footer, mode=mode, entry_count=entry_count)
+        layout = build_card_layout(
+            header,
+            lines,
+            accent_color,
+            footer,
+            mode=mode,
+            entry_count=entry_count,
+            image_url=image_url,
+        )
         if content:
             await target.send(content=content, allowed_mentions=discord.AllowedMentions(roles=True))
         return await target.send(view=layout)
     emb = discord.Embed(title=f"◈ {header}", description="\n".join(lines), color=accent_color)
     emb.set_footer(text=f"KINGONS HUB • {footer}")
+    if image_url:
+        emb.set_image(url=image_url)
     view = None
     if mode in ("giveaway", "scheduled"):
         view = build_legacy_giveaway_view(entry_count, scheduled=mode == "scheduled")
@@ -533,6 +584,7 @@ class HubBot(commands.Bot):
                                 "Live Giveaway",
                                 mode="giveaway",
                                 entry_count=0,
+                                image_url=giveaway.get("image_url"),
                             )
                         )
                     else:
@@ -542,6 +594,8 @@ class HubBot(commands.Bot):
                             color=COLOR_SAB,
                         )
                         embed.set_footer(text="KINGONS HUB • Live Giveaway")
+                        if giveaway.get("image_url"):
+                            embed.set_image(url=giveaway["image_url"])
                         await message.edit(embed=embed, view=build_legacy_giveaway_view())
                 except discord.NotFound:
                     await self.log_mod(
@@ -693,6 +747,7 @@ async def publish_giveaway(
     prize: str,
     game: str,
     start_delay: int = 0,
+    image_url: Optional[str] = None,
 ) -> discord.Message:
     now = int(time.time())
     starts_at = now + start_delay
@@ -718,20 +773,22 @@ async def publish_giveaway(
         content=gw_ping.mention if gw_ping else None,
         mode="scheduled" if scheduled else "giveaway",
         entry_count=0,
+        image_url=image_url,
     )
     status = "upcoming" if scheduled else "open"
     db.execute(
         """
         INSERT INTO giveaways (
-            message_id, channel_id, game, prize, winners_count, host_id,
+            message_id, channel_id, game, prize, image_url, winners_count, host_id,
             starts_at, ends_at, status, booster_mult, entries_json, winners_json, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         (
             str(msg.id),
             str(channel.id),
             game,
             prize,
+            image_url,
             winners_count,
             str(host.id),
             starts_at,
@@ -750,6 +807,7 @@ async def publish_giveaway(
             "channel_id": str(channel.id),
             "game": game,
             "prize": prize,
+            "image_url": image_url,
             "winners_count": winners_count,
             "host_id": str(host.id),
             "starts_at": starts_at,
@@ -884,6 +942,7 @@ async def finalize_giveaway(
                     result_lines,
                     accent_color=COLOR_GOLD if winners else COLOR_MUTED,
                     footer=footer,
+                    image_url=g.get("image_url"),
                 )
                 try:
                     await original_message.edit(view=result_view)
@@ -901,6 +960,8 @@ async def finalize_giveaway(
                     color=COLOR_GOLD if winners else COLOR_MUTED,
                 )
                 result_embed.set_footer(text=f"KINGONS HUB • {footer}")
+                if g.get("image_url"):
+                    result_embed.set_image(url=g["image_url"])
                 try:
                     await original_message.edit(embed=result_embed, view=None)
                 except discord.HTTPException as exc:
@@ -951,6 +1012,7 @@ async def finalize_giveaway(
             "message_id": g["message_id"],
             "channel_id": g["channel_id"],
             "prize": g["prize"],
+            "image_url": g.get("image_url"),
             "winners_count": count,
             "host_id": g["host_id"],
             "starts_at": g.get("starts_at", 0),
@@ -1065,8 +1127,8 @@ async def on_command_error(ctx: commands.Context, error: commands.CommandError):
 @bot.command(name="help")
 async def help_command(ctx):
     help_lines = [
-        "**Giveaways** — staff use `!giveaway 1h 2x Prize` or `/giveaway`.",
-        "**Schedule** — staff use `!schedule 2h 1d 2x Prize` or `/schedule_giveaway`.",
+        "**Giveaways** — staff use `!giveaway 1h 2x Prize --image https://...` or `/giveaway`.",
+        "**Schedule** — staff use `!schedule 2h 1d 2x Prize --image https://...` or `/schedule_giveaway`.",
         "**Entry** — click the giveaway button; click again to withdraw.",
         "**Trading** — use the SAB/MM2 channels and message members directly.",
         "**Roles** — use the role panel to opt in or out of giveaway pings.",
@@ -1141,11 +1203,16 @@ async def post_rules(ctx):
 
 @bot.command()
 @commands.has_permissions(manage_messages=True)
-async def giveaway(ctx, duration: str, winners_spec: str, *, prize: str):
+async def giveaway(ctx, duration: str, winners_spec: str, *, prize_spec: str):
     sec = parse_duration(duration)
     m = re.fullmatch(r"(\d+)x", winners_spec.strip().lower())
-    if sec <= 0 or sec > 365 * 86400 or not m or not prize.strip() or len(prize) > 160:
-        await ctx.send("× Usage: `!giveaway 1h 2x Prize Name`", delete_after=8)
+    try:
+        prize, image_url = split_giveaway_prize_and_image(prize_spec)
+    except ValueError as exc:
+        await ctx.send(f"× {exc}", delete_after=8)
+        return
+    if sec <= 0 or sec > 365 * 86400 or not m or not prize or len(prize) > 160:
+        await ctx.send("× Usage: `!giveaway 1h 2x Prize Name --image https://example.com/prize.png`", delete_after=8)
         return
     winners_count = int(m.group(1))
     if not 1 <= winners_count <= 25:
@@ -1167,8 +1234,9 @@ async def giveaway(ctx, duration: str, winners_spec: str, *, prize: str):
         ctx.author,
         sec,
         winners_count,
-        prize.strip(),
+        prize,
         giveaway_game_for_channel(ctx.channel),
+        image_url=image_url,
     )
     try:
         await ctx.message.delete()
@@ -1179,20 +1247,29 @@ async def giveaway(ctx, duration: str, winners_spec: str, *, prize: str):
 
 @bot.command()
 @commands.has_permissions(manage_messages=True)
-async def schedule(ctx, start_after: str, duration: str, winners_spec: str, *, prize: str):
+async def schedule(ctx, start_after: str, duration: str, winners_spec: str, *, prize_spec: str):
     start_delay = parse_duration(start_after)
     duration_seconds = parse_duration(duration)
     match = re.fullmatch(r"(\d+)x", winners_spec.strip().lower())
+    try:
+        prize, image_url = split_giveaway_prize_and_image(prize_spec)
+    except ValueError as exc:
+        await ctx.send(f"× {exc}", delete_after=10)
+        return
     if (
         start_delay <= 0
         or start_delay > 90 * 86400
         or duration_seconds <= 0
         or duration_seconds > 365 * 86400
         or not match
-        or not prize.strip()
+        or not prize
         or len(prize) > 160
     ):
-        await ctx.send("× Usage: `!schedule 2h 1d 2x Prize Name` (start delay, run time, winners, prize).", delete_after=10)
+        await ctx.send(
+            "× Usage: `!schedule 2h 1d 2x Prize Name --image https://example.com/prize.png` "
+            "(start delay, run time, winners, prize).",
+            delete_after=10,
+        )
         return
     winners_count = int(match.group(1))
     if not 1 <= winners_count <= 25:
@@ -1214,9 +1291,10 @@ async def schedule(ctx, start_after: str, duration: str, winners_spec: str, *, p
         ctx.author,
         duration_seconds,
         winners_count,
-        prize.strip(),
+        prize,
         giveaway_game_for_channel(ctx.channel),
         start_delay=start_delay,
+        image_url=image_url,
     )
     try:
         await ctx.message.delete()
@@ -1261,6 +1339,7 @@ async def slash_publish_giveaway(
     winners_count: int,
     game: str,
     start_after: str = "",
+    image_url: Optional[str] = None,
 ) -> None:
     guild = interaction.guild
     if not guild or not isinstance(interaction.user, discord.Member):
@@ -1271,6 +1350,11 @@ async def slash_publish_giveaway(
         return
     if not prize.strip() or len(prize) > 160 or not 1 <= winners_count <= 25:
         await interaction.response.send_message("Enter a prize (up to 160 characters) and 1–25 winners.", ephemeral=True)
+        return
+    try:
+        image_url = normalize_prize_image_url(image_url)
+    except ValueError as exc:
+        await interaction.response.send_message(str(exc), ephemeral=True)
         return
     game = game.upper().strip()
     if game not in ("SAB", "MM2", "MIXED"):
@@ -1306,6 +1390,7 @@ async def slash_publish_giveaway(
             prize.strip(),
             game,
             start_delay=start_delay,
+            image_url=image_url,
         )
     except discord.HTTPException as exc:
         await bot.log_mod(guild, "GIVEAWAY POST FAILED", f"Could not post giveaway `{prize.strip()}`: {exc}", COLOR_WARN)
@@ -1324,6 +1409,8 @@ async def slash_help(interaction: discord.Interaction):
         title="KINGONS QUICK GUIDE",
         description=(
             "**Giveaways** — click the entry button; click again to withdraw.\n"
+            "**Prize images** — staff can add a public HTTPS image link when creating a giveaway.\n"
+            "**Commands** — use `/giveaway` or `/schedule_giveaway` for prize options.\n"
             "**Trading** — use the SAB/MM2 channels and message members directly.\n"
             "**Roles** — opt in or out of giveaway pings through the role panel.\n"
             "**Safety** — never share passwords or login codes to claim prizes."
@@ -1340,6 +1427,7 @@ async def slash_help(interaction: discord.Interaction):
     duration="How long entries stay open (for example 1h or 2d)",
     winners_count="Number of winners (1–25)",
     game="Which game the prize is for",
+    image_url="Optional public HTTPS image link for the pet or item",
 )
 async def slash_giveaway(
     interaction: discord.Interaction,
@@ -1347,8 +1435,9 @@ async def slash_giveaway(
     duration: str,
     winners_count: int,
     game: str = "MIXED",
+    image_url: Optional[str] = None,
 ):
-    await slash_publish_giveaway(interaction, prize, duration, winners_count, game)
+    await slash_publish_giveaway(interaction, prize, duration, winners_count, game, image_url=image_url)
 
 
 @bot.tree.command(name="schedule_giveaway", description="Schedule a giveaway to open later")
@@ -1358,6 +1447,7 @@ async def slash_giveaway(
     duration="How long entries stay open (for example 1h or 2d)",
     winners_count="Number of winners (1–25)",
     game="Which game the prize is for",
+    image_url="Optional public HTTPS image link for the pet or item",
 )
 async def slash_schedule_giveaway(
     interaction: discord.Interaction,
@@ -1366,8 +1456,17 @@ async def slash_schedule_giveaway(
     duration: str,
     winners_count: int,
     game: str = "MIXED",
+    image_url: Optional[str] = None,
 ):
-    await slash_publish_giveaway(interaction, prize, duration, winners_count, game, start_after=start_after)
+    await slash_publish_giveaway(
+        interaction,
+        prize,
+        duration,
+        winners_count,
+        game,
+        start_after=start_after,
+        image_url=image_url,
+    )
 
 
 @bot.command()
