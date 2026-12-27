@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: kingons-sab-mm2-hub
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: EMBED_BOT_IN_API
+        value: "1"
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: BOT_SYNC_SECRET
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: kingons-postgres
+          property: connectionString
+
+databases:
+  - name: kingons-postgres
+    databaseName: kingons
+    user: kingons
+    plan: free

@@ -1,0 +1,41 @@
+{
+  "prefix": "!",
+  "trade_cooldown_sec": 180,
+  "trade_expiry_hours": 24,
+  "giveaway_reminder_minutes": 60,
+  "giveaway_create_cooldown_seconds": 60,
+  "giveaway_booster_multiplier": 2,
+  "giveaway_required_role": "",
+  "trusted_vouch_threshold": 10,
+  "min_account_age_days": 0,
+  "blocked_domains": [
+    "roblox.com.py",
+    "rbxloot.com",
+    "freerobux",
+    "discordgift.site"
+  ],
+  "channels": {
+    "welcome": "welcome",
+    "mod_logs": "mod-logs",
+    "sab_trading": "sab-trading",
+    "mm2_trading": "mm2-trading",
+    "giveaways": "giveaways",
+    "trade_proofs": "trade-proofs"
+  },
+  "roles": {
+    "verified": "Verified",
+    "sab": "SAB Trader",
+    "mm2": "MM2 Trader",
+    "gw_ping": "Giveaway Ping",
+    "booster": "Server Booster",
+    "trusted": "Trusted Trader"
+  },
+  "discord": {
+    "invite_url": "",
+    "guild_id": "",
+    "channel_ids": {
+      "sab_trading": "",
+      "mm2_trading": ""
+    }
+  }
+}
