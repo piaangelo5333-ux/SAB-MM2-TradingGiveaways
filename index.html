@@ -13,6 +13,7 @@
   <svg aria-hidden="true" width="0" height="0" style="position:absolute">
     <symbol id="i-king" viewBox="0 0 32 32"><path d="M5 24V8l7 8 4-9 4 9 7-8v16H5Z"/><path d="M9 28h14"/></symbol>
     <symbol id="i-gift" viewBox="0 0 24 24"><path d="M20 12v9H4v-9M2 7h20v5H2zM12 7v14"/><path d="M12 7H7.5a2.5 2.5 0 1 1 2.5-2.5C10 6 12 7 12 7Zm0 0h4.5a2.5 2.5 0 1 0-2.5-2.5C14 6 12 7 12 7Z"/></symbol>
+    <symbol id="i-trade" viewBox="0 0 24 24"><path d="M4 7h15l-3-3M20 17H5l3 3"/><path d="M19 7v4M5 17v-4"/></symbol>
     <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="10" cy="7" r="4"/><path d="M20 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
@@ -33,6 +34,9 @@
       <nav class="nav" aria-label="Main navigation">
         <button class="nav-btn active" type="button" data-view="giveaways" aria-current="page">
           <svg class="icon"><use href="#i-gift"/></svg><span class="nav-label-text">Giveaways</span><span id="navGiveaways" class="nav-count">—</span>
+        </button>
+        <button class="nav-btn" type="button" data-view="trades">
+          <svg class="icon"><use href="#i-trade"/></svg><span class="nav-label-text">Trades</span><span id="navTrades" class="nav-count">—</span>
         </button>
         <button class="nav-btn" type="button" data-view="activity">
           <svg class="icon"><use href="#i-activity"/></svg><span class="nav-label-text">Activity</span><span id="navActivity" class="nav-count">—</span>
@@ -110,6 +114,45 @@
             <div><div class="eyebrow"><svg class="icon"><use href="#i-activity"/></svg> Behind the scenes</div><h1>Community activity.</h1><p class="intro">A transparent look at recent server events.</p></div>
           </div>
           <div id="activityGrid" class="activity-grid"></div>
+        </section>
+
+        <section id="tradeView" class="view" aria-label="Community trade board">
+          <div class="welcome-row">
+            <div>
+              <div class="eyebrow"><svg class="icon"><use href="#i-trade"/></svg> Member listings</div>
+              <h1>Find your next trade.</h1>
+              <p class="intro">Browse current SAB and MM2 offers, then contact the member in Discord.</p>
+            </div>
+          </div>
+          <div class="trade-toolbar" role="search">
+            <label class="trade-search">
+              <span class="sr-only">Search trade listings</span>
+              <input id="tradeSearch" type="search" placeholder="Search items or members" autocomplete="off">
+            </label>
+            <label class="trade-filter">
+              <span class="sr-only">Filter by game</span>
+              <select id="tradeGameFilter">
+                <option value="all">All games</option>
+                <option value="SAB">SAB</option>
+                <option value="MM2">MM2</option>
+              </select>
+            </label>
+            <label class="trade-filter">
+              <span class="sr-only">Filter by status</span>
+              <select id="tradeStatusFilter">
+                <option value="active">Active</option>
+                <option value="completed">Completed</option>
+                <option value="all">All listings</option>
+              </select>
+            </label>
+            <button id="favoriteTradesBtn" class="button secondary" type="button" aria-pressed="false">Saved</button>
+            <button id="shareTradeFiltersBtn" class="button secondary" type="button">Share filters</button>
+            <button id="copyTradeTemplateBtn" class="button secondary" type="button">Copy post template</button>
+          </div>
+          <p class="trade-safety-note">Trade directly in-game or through Discord. Kingons doesn’t broker trades or guarantee item values. Never share passwords or login codes.</p>
+          <div id="tradeGrid" class="trade-grid" aria-live="polite">
+            <div class="loading-card"><div class="loading-inset"><div class="skeleton sk-line short"></div><div class="skeleton sk-line medium"></div><div class="skeleton sk-line long"></div></div></div>
+          </div>
         </section>
       </div>
     </main>
