@@ -102,6 +102,64 @@ def _verify_signature(raw_body: bytes, sig_header: Optional[str]) -> bool:
     return hmac.compare_digest(expected, sig_header.strip())
 
 
+_PUBLIC_AUDIT_LABELS = {
+    "giveaway_created": "A new giveaway was posted",
+    "giveaway_scheduled": "A giveaway was scheduled",
+    "giveaway_started": "A scheduled giveaway is now live",
+    "giveaway_ended": "A giveaway has ended",
+    "giveaway_rerolled": "A giveaway result was updated",
+}
+
+
+def _public_activity_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [
+        {"action": _PUBLIC_AUDIT_LABELS[row["action"]], "created_at": row["created_at"]}
+        for row in rows
+        if row.get("action") in _PUBLIC_AUDIT_LABELS
+    ]
+
+
+def _public_giveaway_row(row: Dict[str, Any], guild_id: str) -> Dict[str, Any]:
+    channel_id = str(row.get("channel_id") or "")
+    if not guild_id and channel_id.isdigit():
+        channel = hub_bot.bot.get_channel(int(channel_id))
+        if channel and getattr(channel, "guild", None):
+            guild_id = str(channel.guild.id)
+    entries = json.loads(row.get("entries_json") or "[]")
+    winners = json.loads(row.get("winners_json") or "[]")
+    return {
+        "message_id": str(row["message_id"]),
+        "game": row["game"],
+        "prize": row["prize"],
+        "image_url": row.get("image_url"),
+        "winners_count": row["winners_count"],
+        "winner_count_announced": len(winners),
+        "starts_at": row["starts_at"],
+        "ends_at": row["ends_at"],
+        "status": row["status"],
+        "booster_mult": row.get("booster_mult") or 1,
+        "entries_count": len(entries),
+        "created_at": row.get("created_at") or 0,
+        "updated_at": row["updated_at"],
+        "discord_url": _discord_link(guild_id, channel_id, str(row["message_id"])),
+    }
+
+
+def _public_trade_row(row: Dict[str, Any], guild_id: str) -> Dict[str, Any]:
+    return {
+        "message_id": str(row["message_id"]),
+        "username": row["username"],
+        "game": row["game"],
+        "offering": row["offering"],
+        "wanting": row["wanting"],
+        "status": row["status"],
+        "created_at": row["created_at"],
+        "expires_at": row["expires_at"],
+        "last_bump": row["last_bump"],
+        "discord_url": _discord_link(guild_id, str(row["channel_id"]), str(row["message_id"])),
+    }
+
+
 @app.get("/", response_class=HTMLResponse)
 async def serve_ui() -> HTMLResponse:
     with open("index.html", "r", encoding="utf-8") as f:
@@ -110,9 +168,12 @@ async def serve_ui() -> HTMLResponse:
 
 @app.get("/healthz")
 async def healthz() -> Dict[str, Any]:
+    database_ready = db.healthcheck()
     return {
-        "ok": True,
+        "ok": database_ready,
         "postgres": db.IS_POSTGRES,
+        "database_ready": database_ready,
+        "database_backend": "postgres" if db.IS_POSTGRES else "sqlite",
         "bot_embedded": EMBED_BOT and bool(DISCORD_TOKEN),
         "bot_ready": hub_bot.bot.is_ready(),
     }
@@ -120,46 +181,34 @@ async def healthz() -> Dict[str, Any]:
 
 @app.get("/api/overview")
 async def overview() -> JSONResponse:
-    giveaways = db.fetch_all("SELECT * FROM giveaways ORDER BY updated_at DESC LIMIT 50")
+    giveaway_rows = db.fetch_all("SELECT * FROM giveaways ORDER BY updated_at DESC LIMIT 50")
     discord_config = hub_bot.CFG.get("discord", {})
     configured_guild_id = str(discord_config.get("guild_id", "")).strip()
     resolved_guild_id = configured_guild_id
     if not resolved_guild_id and len(hub_bot.bot.guilds) == 1:
         resolved_guild_id = str(hub_bot.bot.guilds[0].id)
-    for g in giveaways:
-        entries = json.loads(g.get("entries_json") or "[]")
-        g["entries_count"] = len(entries)
-        g["winners"] = json.loads(g.get("winners_json") or "[]")
-
+    giveaways = []
+    for row in giveaway_rows:
         guild_id = resolved_guild_id
-        channel_id = str(g.get("channel_id") or "")
+        channel_id = str(row.get("channel_id") or "")
         if not guild_id and channel_id.isdigit():
             channel = hub_bot.bot.get_channel(int(channel_id))
             if channel and getattr(channel, "guild", None):
                 guild_id = str(channel.guild.id)
                 resolved_guild_id = guild_id
-        g["discord_url"] = _discord_link(guild_id, channel_id, str(g.get("message_id") or ""))
+        giveaways.append(_public_giveaway_row(row, guild_id))
 
-    trades = db.fetch_all("SELECT * FROM trades ORDER BY last_bump DESC, created_at DESC LIMIT 100")
-    vouches = db.fetch_all("SELECT * FROM vouches WHERE status='valid' ORDER BY created_at DESC LIMIT 50")
-    reports = db.fetch_all("SELECT * FROM reports ORDER BY created_at DESC LIMIT 50")
-    audits = db.fetch_all("SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 50")
-
-    lb_rows = db.fetch_all(
-        """
-        SELECT target_user_id AS user_id, COUNT(*) AS vouch_count
-        FROM vouches
-        WHERE status='valid'
-        GROUP BY target_user_id
-        ORDER BY vouch_count DESC
-        LIMIT 15
-        """
+    trade_rows = db.fetch_all("SELECT * FROM trades ORDER BY last_bump DESC, created_at DESC LIMIT 100")
+    trades = [_public_trade_row(row, resolved_guild_id) for row in trade_rows]
+    audits = _public_activity_rows(
+        db.fetch_all("SELECT action, created_at FROM audit_logs ORDER BY created_at DESC LIMIT 100")
     )
 
     now = int(time.time())
     last_sync_row = db.fetch_one("SELECT v FROM meta WHERE k='last_sync'")
     last_sync = int(last_sync_row["v"]) if last_sync_row and str(last_sync_row["v"]).isdigit() else 0
-    fresh = (now - last_sync) < 120 if last_sync else hub_bot.bot.is_ready()
+    sync_age = now - last_sync if last_sync else None
+    fresh = sync_age is not None and 0 <= sync_age < 120
     channel_ids = dict(discord_config.get("channel_ids", {}))
     guild_id = resolved_guild_id
     if not guild_id and len(hub_bot.bot.guilds) == 1:
@@ -185,9 +234,6 @@ async def overview() -> JSONResponse:
         {
             "giveaways": giveaways,
             "trades": trades,
-            "vouches": vouches,
-            "leaderboard": lb_rows,
-            "reports": reports,
             "audits": audits,
             "sync": {"fresh": fresh, "last_sync": last_sync, "bot_ready": hub_bot.bot.is_ready()},
             "community": community,
@@ -227,8 +273,8 @@ async def sync_from_bot(request: Request, x_signature: Optional[str] = Header(de
         else:
             db.execute(
                 """
-                INSERT INTO giveaways (message_id, channel_id, game, prize, image_url, winners_count, host_id, starts_at, ends_at, status, booster_mult, entries_json, winners_json, updated_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO giveaways (message_id, channel_id, game, prize, image_url, winners_count, host_id, starts_at, ends_at, status, booster_mult, entries_json, winners_json, created_at, updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     str(data["message_id"]),
@@ -244,6 +290,7 @@ async def sync_from_bot(request: Request, x_signature: Optional[str] = Header(de
                     int(data.get("booster_mult", 1)),
                     entries_json,
                     winners_json,
+                    int(data.get("created_at", now)),
                     now,
                 ),
             )
