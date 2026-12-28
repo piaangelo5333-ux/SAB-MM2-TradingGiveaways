@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#090a12" />
   <meta name="description" content="KINGONS is a community for SAB and MM2 trading, giveaways, and player connections." />
+  <meta property="og:title" content="KINGONS — Giveaways &amp; Trading" />
+  <meta property="og:description" content="Browse member listings, giveaways, and community guides." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="" />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="manifest" href="/static/manifest.webmanifest" />
   <link rel="icon" type="image/webp" href="https://images-ext-1.discordapp.net/external/25s5ccVgVIhoVHl6jCaZ88WV1htbyJaB1X6dluoo-A8/https/cdn.discordapp.com/icons/1511711133860368414/e779a7671b0f16baceff24d454cd741e.webp?format=webp" />
   <meta property="og:image" content="https://images-ext-1.discordapp.net/external/25s5ccVgVIhoVHl6jCaZ88WV1htbyJaB1X6dluoo-A8/https/cdn.discordapp.com/icons/1511711133860368414/e779a7671b0f16baceff24d454cd741e.webp?format=webp" />
@@ -54,6 +59,9 @@
         <button class="nav-btn" type="button" data-view="activity">
           <svg class="icon"><use href="#i-activity"/></svg><span class="nav-label-text">Activity</span><span id="navActivity" class="nav-count">—</span>
         </button>
+        <button class="nav-btn" type="button" data-view="ideas">
+          <svg class="icon"><use href="#i-spark"/></svg><span class="nav-label-text">Ideas</span><span id="navIdeas" class="nav-count">—</span>
+        </button>
       </nav>
       <div class="sidebar-bottom">
         <div id="channelShortcuts" class="channel-shortcuts">
@@ -68,10 +76,17 @@
     </aside>
 
     <main class="main">
+      <div id="siteNotice" class="site-notice" role="status" aria-live="polite" hidden>
+        <strong id="siteNoticeTitle"></strong><span id="siteNoticeBody"></span>
+      </div>
       <header class="topbar">
         <div id="pageTitle" class="page-title">Giveaways</div>
         <div class="top-actions">
           <a id="joinDiscord" class="button primary" href="#" target="_blank" rel="noopener noreferrer" hidden><svg class="icon"><use href="#i-discord"/></svg> Join Discord</a>
+          <a id="signInBtn" class="button secondary" href="/auth/discord" hidden>Sign in with Discord</a>
+          <button id="accountBtn" class="button secondary" type="button" hidden>Account</button>
+          <button id="createListingBtn" class="button primary" type="button" hidden>Post a listing</button>
+          <button id="themeToggle" class="icon-btn theme-toggle" type="button" aria-label="Switch to light theme" title="Switch to light theme"><span aria-hidden="true">◐</span></button>
           <button id="exportBtn" class="icon-btn" type="button" title="Export dashboard data" aria-label="Export dashboard data"><svg class="icon"><use href="#i-download"/></svg></button>
           <button id="refreshBtn" class="icon-btn" type="button" title="Refresh dashboard" aria-label="Refresh dashboard"><svg class="icon"><use href="#i-refresh"/></svg></button>
         </div>
@@ -106,9 +121,11 @@
               <div class="segmented" role="group" aria-label="Giveaway filter">
                 <button class="segment active" type="button" data-filter="live" aria-pressed="true">Live</button>
                 <button class="segment" type="button" data-filter="upcoming" aria-pressed="false">Upcoming</button>
+                <button class="segment" type="button" data-filter="calendar" aria-pressed="false">Calendar</button>
                 <button class="segment" type="button" data-filter="archive" aria-pressed="false">Archive</button>
               </div>
             </div>
+            <div class="calendar-export-row"><span>Save upcoming events to your calendar</span><button id="calendarExportBtn" class="button secondary" type="button">Download .ics</button></div>
             <div id="giveawayGrid" class="giveaway-grid" aria-live="polite">
               <div class="loading-card"><div class="loading-inset"><div class="skeleton sk-line short"></div><div class="skeleton sk-line medium"></div><div class="skeleton sk-line long"></div><div class="skeleton sk-line"></div><div class="skeleton sk-line short"></div></div></div>
               <div class="loading-card"><div class="loading-inset"><div class="skeleton sk-line short"></div><div class="skeleton sk-line medium"></div><div class="skeleton sk-line long"></div><div class="skeleton sk-line"></div><div class="skeleton sk-line short"></div></div></div>
@@ -127,6 +144,44 @@
             <div><div class="eyebrow"><svg class="icon"><use href="#i-activity"/></svg> Behind the scenes</div><h1>Community activity.</h1><p class="intro">A transparent look at recent server events.</p></div>
           </div>
           <div id="activityGrid" class="activity-grid"></div>
+        </section>
+
+        <section id="ideasView" class="view" aria-label="Community ideas">
+          <div class="welcome-row">
+            <div><div class="eyebrow"><svg class="icon"><use href="#i-spark"/></svg> Build the community together</div><h1>Community ideas.</h1><p class="intro">Suggest improvements and vote on ideas approved by the staff team.</p></div>
+          </div>
+          <form id="suggestionForm" class="suggestion-form">
+            <label class="account-field">Idea title <input id="suggestionTitle" maxlength="100" required></label>
+            <label class="account-field">What would you like to see? <textarea id="suggestionDetails" maxlength="800" rows="4" required></textarea></label>
+            <div class="suggestion-form-footer"><p id="suggestionSignInHint">Sign in with Discord to submit or vote. New ideas appear after staff review.</p><button class="button primary" type="submit">Submit idea</button></div>
+          </form>
+          <div class="section-head"><div><h2>Approved ideas</h2><div class="section-sub">Ideas with the most community votes appear first.</div></div></div>
+          <div id="suggestionList" class="suggestion-list" aria-live="polite"></div>
+          <section class="resource-section" aria-labelledby="resourceHeading">
+            <div class="section-head"><div><h2 id="resourceHeading">Guides, safety, and updates</h2><div class="section-sub">Practical reminders for SAB and MM2 community trading.</div></div></div>
+            <div class="resource-grid">
+              <article class="resource-card"><span>LISTING GUIDE</span><h3>Make a clear trade post</h3><p>Choose the game, list what you offer and what you want, and add notes that help others understand the trade. Screenshots are optional and do not verify item value.</p></article>
+              <article class="resource-card"><span>SAFETY GUIDE</span><h3>Protect your account</h3><p>Never share passwords, login or 2FA codes, QR codes, or account access. Check items directly in-game and avoid suspicious links. KINGONS does not broker or guarantee trades.</p></article>
+              <article class="resource-card"><span>TRADING TERMS</span><h3>Common listing words</h3><dl><div><dt>Offering</dt><dd>The items a member says they can trade.</dd></div><div><dt>Looking for</dt><dd>The items or trade they hope to receive.</dd></div><div><dt>Expired</dt><dd>The listing is no longer active; ask the member before relying on an old post.</dd></div></dl></article>
+              <article class="resource-card"><span>WHAT'S NEW</span><h3>Recent website updates</h3><ul><li>Community idea submissions and voting</li><li>Upcoming event calendar and .ics export</li><li>Saved light and dark themes</li><li>Staff-managed public notices</li></ul></article>
+              <article class="resource-card"><span>ROADMAP</span><h3>Built with community feedback</h3><p>Use the idea board above to suggest and prioritize improvements. Votes help staff understand interest; they are not a promise or delivery date.</p></article>
+              <article class="resource-card" lang="fil"><span>PAALALA SA KALIGTASAN</span><h3>Ingatan ang iyong account</h3><p>Huwag ibahagi ang iyong password, verification code, QR code, o access sa account. Suriin ang items sa loob ng laro. Hindi middleman o garantiya sa trade ang KINGONS.</p></article>
+            </div>
+          </section>
+        </section>
+
+        <section id="profileView" class="view" aria-label="Public member profile">
+          <div class="profile-heading">
+            <img id="memberAvatar" class="member-avatar" alt="" hidden>
+            <div>
+              <div class="eyebrow">KINGONS MEMBER</div>
+              <h1 id="memberDisplayName">Loading profile…</h1>
+              <p id="memberUsername" class="intro"></p>
+            </div>
+            <a class="button secondary" href="/?view=trades">Back to trades</a>
+          </div>
+          <h2 class="profile-listings-title">Active listings</h2>
+          <div id="memberTradeGrid" class="trade-grid" aria-live="polite"></div>
         </section>
 
         <section id="tradeView" class="view" aria-label="Community trade board">
@@ -158,10 +213,46 @@
                 <option value="all">All listings</option>
               </select>
             </label>
+            <label class="trade-filter">
+              <span class="sr-only">Filter by item category</span>
+              <select id="tradeCategoryFilter">
+                <option value="all">All categories</option>
+                <option value="pets">Pets</option>
+                <option value="weapons">Weapons</option>
+                <option value="collectibles">Collectibles</option>
+                <option value="currency">Currency</option>
+                <option value="other">Other</option>
+              </select>
+            </label>
+            <label class="trade-filter">
+              <span class="sr-only">Search in</span>
+              <select id="tradeDirectionFilter">
+                <option value="all">Offer or want</option>
+                <option value="offering">Offering</option>
+                <option value="wanting">Looking for</option>
+              </select>
+            </label>
+            <label class="trade-filter">
+              <span class="sr-only">Sort listings</span>
+              <select id="tradeSortFilter">
+                <option value="updated">Recently updated</option>
+                <option value="newest">Newest</option>
+                <option value="expiring">Soonest to expire</option>
+              </select>
+            </label>
             <button id="favoriteTradesBtn" class="button secondary" type="button" aria-pressed="false">Saved</button>
             <button id="shareTradeFiltersBtn" class="button secondary" type="button">Share filters</button>
             <button id="copyTradeTemplateBtn" class="button secondary" type="button">Copy post template</button>
           </div>
+          <div class="trade-quick-filters" role="group" aria-label="Quick trade filters">
+            <span>Quick filters</span>
+            <button type="button" class="quick-filter" data-trade-filter="game" data-trade-value="SAB" aria-pressed="false">SAB</button>
+            <button type="button" class="quick-filter" data-trade-filter="game" data-trade-value="MM2" aria-pressed="false">MM2</button>
+            <button type="button" class="quick-filter" data-trade-filter="direction" data-trade-value="offering" aria-pressed="false">Offering</button>
+            <button type="button" class="quick-filter" data-trade-filter="direction" data-trade-value="wanting" aria-pressed="false">Looking for</button>
+            <button type="button" class="quick-filter" data-trade-filter="clear">Clear filters</button>
+          </div>
+          <div id="tradeSuggestions" class="trade-suggestions" aria-live="polite" hidden></div>
           <p class="trade-safety-note">Trade directly in-game or through Discord. Kingons doesn’t broker trades or guarantee item values. Never share passwords or login codes.</p>
           <details class="safety-guide">
             <summary>Safety Center &amp; Frequently Asked Questions</summary>
@@ -192,6 +283,134 @@
     </main>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <dialog id="accountDialog" class="account-dialog" aria-labelledby="accountDialogTitle">
+    <form method="dialog" class="dialog-close-form"><button class="icon-btn" aria-label="Close account settings">×</button></form>
+    <div class="eyebrow">KINGONS ACCOUNT</div>
+    <h2 id="accountDialogTitle">Account settings</h2>
+    <p id="accountIdentity" class="account-identity"></p>
+    <form id="profileSettingsForm">
+      <label class="setting-row"><span><strong>Public profile</strong><small>Show your profile and active website listings to visitors.</small></span><input id="publicProfileToggle" type="checkbox"></label>
+      <a id="publicProfileLink" class="text-action" href="#" hidden>View my public profile</a>
+      <label class="account-field">Profile accent
+        <select id="profileAccentSelect">
+          <option value="violet">Violet</option>
+          <option value="mint">Mint</option>
+          <option value="gold">Gold</option>
+          <option value="rose">Rose</option>
+        </select>
+      </label>
+      <button class="button primary" type="submit">Save profile settings</button>
+    </form>
+    <section class="notification-settings" aria-labelledby="notificationSettingsTitle">
+      <h3 id="notificationSettingsTitle">Browser notifications</h3>
+      <p id="pushStatus" class="account-privacy-note">Notifications are opt-in and can be turned off here or in browser settings.</p>
+      <div class="account-actions">
+        <button id="pushEnableBtn" class="button secondary" type="button">Enable on this browser</button>
+        <button id="pushDisableBtn" class="button secondary" type="button">Disable on this browser</button>
+        <button id="pushTestBtn" class="button secondary" type="button">Send a test notification</button>
+      </div>
+      <form id="notificationSettingsForm">
+        <div class="setting-check-grid">
+          <label><input type="checkbox" name="notifyGame" value="SAB" checked> SAB</label>
+          <label><input type="checkbox" name="notifyGame" value="MM2" checked> MM2</label>
+          <label><input id="eventReminderToggle" type="checkbox" checked> Giveaway/event reminders</label>
+        </div>
+        <div class="listing-form-grid">
+          <label class="account-field">Quiet hours start (UTC) <input id="quietStart" type="time"></label>
+          <label class="account-field">Quiet hours end (UTC) <input id="quietEnd" type="time"></label>
+        </div>
+        <details class="notification-mutes">
+          <summary>Mute listing categories</summary>
+          <div class="setting-check-grid">
+            <label><input type="checkbox" name="mutedCategory" value="pets"> Pets</label>
+            <label><input type="checkbox" name="mutedCategory" value="weapons"> Weapons</label>
+            <label><input type="checkbox" name="mutedCategory" value="collectibles"> Collectibles</label>
+            <label><input type="checkbox" name="mutedCategory" value="currency"> Currency</label>
+            <label><input type="checkbox" name="mutedCategory" value="other"> Other</label>
+          </div>
+        </details>
+        <button class="button primary" type="submit">Save notification preferences</button>
+      </form>
+      <div id="notificationHistory" class="notification-history" aria-live="polite"></div>
+    </section>
+    <section class="notification-settings" aria-labelledby="myReportsTitle">
+      <h3 id="myReportsTitle">My report status</h3>
+      <div id="accountReports" class="notification-history" aria-live="polite"></div>
+    </section>
+    <div class="account-actions">
+      <div id="accountListings" class="account-listings" aria-live="polite"></div>
+      <button id="staffDashboardBtn" class="button secondary" type="button" hidden>Open staff dashboard</button>
+      <button id="accountExportBtn" class="button secondary" type="button">Export my account data</button>
+      <button id="accountLogoutBtn" class="button secondary" type="button">Sign out</button>
+      <button id="accountDeleteBtn" class="button danger" type="button">Delete website account</button>
+    </div>
+    <p class="account-privacy-note">Website account deletion removes your profile, preferences, browser subscriptions, website-created listings, submitted reports, ideas, and votes. Posts and records held by Discord remain governed by Discord and server rules.</p>
+  </dialog>
+  <dialog id="staffDialog" class="account-dialog staff-dialog" aria-labelledby="staffDialogTitle">
+    <form method="dialog" class="dialog-close-form"><button class="icon-btn" aria-label="Close staff dashboard">×</button></form>
+    <div class="eyebrow">STAFF TOOLS</div>
+    <h2 id="staffDialogTitle">Review reports and listings</h2>
+    <div class="staff-filters">
+      <label>Report status
+        <select id="staffReportStatusFilter"><option value="all">All statuses</option><option value="open">Open</option><option value="reviewing">Reviewing</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option></select>
+      </label>
+      <label>Submitted after
+        <input id="staffReportDateFilter" type="date">
+      </label>
+    </div>
+    <p id="staffSummary" class="account-privacy-note"></p>
+    <section><h3>Member reports</h3><div id="staffReports" class="staff-queue" aria-live="polite"></div></section>
+    <section><h3>Website trade listings</h3><div id="staffListings" class="staff-queue" aria-live="polite"></div></section>
+    <section><h3>Community ideas awaiting review</h3><div id="staffSuggestions" class="staff-queue" aria-live="polite"></div></section>
+    <section>
+      <h3>Public notice preview</h3>
+      <form id="siteNoticeForm">
+        <label class="account-field">Title <input id="siteNoticeTitleInput" maxlength="100"></label>
+        <label class="account-field">Message <textarea id="siteNoticeBodyInput" maxlength="500" rows="3"></textarea></label>
+        <label class="account-field">Notice type
+          <select id="siteNoticeSeverity"><option value="info">Information</option><option value="warning">Warning</option><option value="maintenance">Maintenance</option></select>
+        </label>
+        <label class="setting-row"><span><strong>Publish notice</strong><small>Visitors will see this banner across the site.</small></span><input id="siteNoticeActive" type="checkbox"></label>
+        <div id="siteNoticePreview" class="site-notice preview-notice" aria-live="polite"></div>
+        <button class="button primary" type="submit">Save notice</button>
+      </form>
+    </section>
+  </dialog>
+  <dialog id="listingDialog" class="account-dialog listing-dialog" aria-labelledby="listingDialogTitle">
+    <form method="dialog" class="dialog-close-form"><button class="icon-btn" aria-label="Close listing form">×</button></form>
+    <div class="eyebrow">COMMUNITY TRADE BOARD</div>
+    <h2 id="listingDialogTitle">Create a listing</h2>
+    <p class="account-identity">Listings are member-provided, not verified item values. Never share passwords or login codes.</p>
+    <form id="listingForm">
+      <div class="listing-form-grid">
+        <label class="account-field">Game
+          <select id="listingGame" required><option value="SAB">SAB</option><option value="MM2">MM2</option></select>
+        </label>
+        <label class="account-field">Item category
+          <select id="listingCategory" required><option value="pets">Pets</option><option value="weapons">Weapons</option><option value="collectibles">Collectibles</option><option value="currency">Currency</option><option value="other">Other</option></select>
+        </label>
+      </div>
+      <label class="account-field">Offering <input id="listingOffering" maxlength="120" required autocomplete="off"></label>
+      <label class="account-field">Looking for <input id="listingWanting" maxlength="120" required autocomplete="off"></label>
+      <label class="account-field">Notes <textarea id="listingNotes" maxlength="1000" rows="3"></textarea></label>
+      <label class="account-field">Screenshots (up to 3)
+        <input id="listingImages" type="file" accept="image/png,image/jpeg,image/webp" multiple>
+        <small>PNG, JPEG, or WebP; maximum 2 MB per image. Images are resized and re-encoded before storage.</small>
+      </label>
+      <label class="account-field">Listing duration
+        <select id="listingExpiry"><option value="6">6 hours</option><option value="12">12 hours</option><option value="24" selected>24 hours</option><option value="48">48 hours</option><option value="72">72 hours</option></select>
+      </label>
+      <section class="listing-preview" aria-label="Listing preview">
+        <div class="eyebrow">PREVIEW</div>
+        <strong id="listingPreviewTitle">SAB listing</strong>
+        <p><span>Offering</span><span id="listingPreviewOffering">Your offer</span></p>
+        <p><span>Looking for</span><span id="listingPreviewWanting">Your request</span></p>
+        <p id="listingPreviewNotes"></p>
+        <div id="listingPreviewImages" class="listing-preview-images"></div>
+      </section>
+      <button id="listingSubmitBtn" class="button primary listing-submit" type="submit">Publish listing</button>
+    </form>
+  </dialog>
   <div id="confettiLayer" class="confetti-layer" aria-hidden="true"></div>
 
   <script src="/static/js/app.js" defer></script>
