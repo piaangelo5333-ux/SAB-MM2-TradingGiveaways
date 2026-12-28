@@ -34,7 +34,7 @@
     "invite_url": "",
     "guild_id": "",
     "website_url": "https://sab-mm2-tradinggiveaways.onrender.com/",
-    "welcome_banner_url": "https://media.discordapp.net/attachments/1471911560036352021/1586887690518007848/kingons-server-banner.gif?ex=6b32efd4&is=6b319e54&hm=a734dc48d2baeb8d52b5b58bee818b60052a7b0af2ee7d0615b1e28ecb6d8f91",
+    "welcome_banner_url": "https://sab-mm2-tradinggiveaways.onrender.com/static/images/kingons-welcome-banner.gif",
     "channel_ids": {
       "welcome": "1586773852183072878",
       "sab_trading": "1586773875574837480",
