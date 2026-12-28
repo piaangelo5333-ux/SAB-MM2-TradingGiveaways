@@ -1,3 +1,4 @@
+import asyncio
 import datetime
 import hashlib
 import hmac
@@ -58,7 +59,79 @@ def split_giveaway_prize_and_image(value: str) -> Tuple[str, Optional[str]]:
 
 def load_config() -> dict:
     with open("config.json", "r", encoding="utf-8") as f:
-        return json.load(f)
+        config = json.load(f)
+    validate_config(config)
+    return config
+
+
+def validate_config(config: dict) -> None:
+    if not isinstance(config, dict):
+        raise ValueError("config.json must contain a JSON object.")
+
+    required_sections = {
+        "channels": ("welcome", "mod_logs", "sab_trading", "mm2_trading", "giveaways", "trade_proofs"),
+        "roles": ("verified", "sab", "mm2", "gw_ping", "booster", "trusted"),
+    }
+    for section, keys in required_sections.items():
+        values = config.get(section)
+        if not isinstance(values, dict):
+            raise ValueError(f"config.json must contain a `{section}` object.")
+        for key in keys:
+            if not isinstance(values.get(key), str) or not values[key].strip():
+                raise ValueError(f"config.json requires a non-empty `{section}.{key}` value.")
+
+    integer_settings = {
+        "trade_cooldown_sec": (0, 0),
+        "trade_expiry_hours": (1, 24),
+        "giveaway_reminder_minutes": (0, 60),
+        "giveaway_create_cooldown_seconds": (0, 60),
+        "giveaway_booster_multiplier": (1, 1),
+        "min_account_age_days": (0, 0),
+        "trusted_vouch_threshold": (1, 10),
+    }
+    for key, (minimum, default) in integer_settings.items():
+        value = config.get(key, default)
+        if type(value) is not int or value < minimum:
+            raise ValueError(f"config.json `{key}` must be an integer greater than or equal to {minimum}.")
+
+    blocked_domains = config.get("blocked_domains", [])
+    if not isinstance(blocked_domains, list) or any(
+        not isinstance(domain, str) or not domain.strip() for domain in blocked_domains
+    ):
+        raise ValueError("config.json `blocked_domains` must be a list of non-empty strings.")
+
+    discord_config = config.get("discord", {})
+    if not isinstance(discord_config, dict):
+        raise ValueError("config.json `discord` must be an object.")
+    if not isinstance(discord_config.get("channel_ids", {}), dict):
+        raise ValueError("config.json `discord.channel_ids` must be an object.")
+    if not isinstance(discord_config.get("category_ids", {}), dict):
+        raise ValueError("config.json `discord.category_ids` must be an object.")
+
+    snowflake_values = {
+        "discord.guild_id": discord_config.get("guild_id", ""),
+        **{
+            f"discord.channel_ids.{key}": value
+            for key, value in discord_config.get("channel_ids", {}).items()
+        },
+        **{
+            f"discord.category_ids.{key}": value
+            for key, value in discord_config.get("category_ids", {}).items()
+        },
+    }
+    for key, value in snowflake_values.items():
+        if value and not str(value).isdigit():
+            raise ValueError(f"config.json `{key}` must be a numeric Discord ID.")
+
+    for key in ("invite_url", "website_url", "welcome_banner_url"):
+        value = str(discord_config.get(key, "")).strip()
+        if value:
+            try:
+                parsed = urlsplit(value)
+            except ValueError as exc:
+                raise ValueError(f"config.json `discord.{key}` must be an HTTP(S) URL.") from exc
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise ValueError(f"config.json `discord.{key}` must be an HTTP(S) URL.")
 
 
 CFG = load_config()
@@ -249,6 +322,7 @@ class HubBot(commands.Bot):
         self.last_trade_hashes: Dict[int, tuple] = {}
         self.giveaway_cooldowns: Dict[int, float] = {}
         self.config_reported_guilds: set[int] = set()
+        self.sync_config_warning_logged = False
 
     async def setup_hook(self) -> None:
         db.init_schema(force=True)
@@ -271,23 +345,43 @@ class HubBot(commands.Bot):
         await super().close()
 
     async def sync_api(self, kind: str, data: dict) -> None:
-        if not self.http_session or not API_URL or not BOT_SYNC_SECRET:
+        if not API_URL:
             return
         if "127.0.0.1" in API_URL or "localhost" in API_URL:
             return
+        if not BOT_SYNC_SECRET:
+            if not self.sync_config_warning_logged:
+                print("[sync] BOT_SYNC_SECRET is unset; API sync is disabled.")
+                self.sync_config_warning_logged = True
+            return
+        if not self.http_session or self.http_session.closed:
+            print(f"[sync] HTTP session unavailable for {kind}.")
+            return
+
         body = json.dumps({"kind": kind, "data": data}).encode()
         sig = hmac.new(BOT_SYNC_SECRET.encode(), body, hashlib.sha256).hexdigest()
-        try:
-            async with self.http_session.post(
-                API_URL,
-                data=body,
-                headers={"Content-Type": "application/json", "X-Signature": sig},
-                timeout=aiohttp.ClientTimeout(total=6),
-            ) as resp:
-                if resp.status >= 400:
-                    print(f"[sync] HTTP {resp.status} for {kind}")
-        except Exception:
-            pass
+        for attempt in range(3):
+            try:
+                async with self.http_session.post(
+                    API_URL,
+                    data=body,
+                    headers={"Content-Type": "application/json", "X-Signature": sig},
+                    timeout=aiohttp.ClientTimeout(total=6),
+                ) as resp:
+                    if resp.status < 400:
+                        return
+                    if resp.status < 500 and resp.status != 429:
+                        print(f"[sync] HTTP {resp.status} for {kind}; not retrying.")
+                        return
+                    if attempt == 2:
+                        print(f"[sync] HTTP {resp.status} for {kind} after 3 attempts.")
+                        return
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                if attempt == 2:
+                    print(f"[sync] {type(exc).__name__} for {kind} after 3 attempts.")
+                    return
+
+            await asyncio.sleep(0.5 * (2 ** attempt))
 
     async def log_mod(self, guild: discord.Guild, title: str, description: str, color: int = COLOR_MM2) -> None:
         ch = discord.utils.get(guild.text_channels, name=CFG["channels"]["mod_logs"])
@@ -526,8 +620,8 @@ async def publish_giveaway(
         """
         INSERT INTO giveaways (
             message_id, channel_id, game, prize, image_url, winners_count, host_id,
-            starts_at, ends_at, status, booster_mult, entries_json, winners_json, updated_at
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            starts_at, ends_at, status, booster_mult, entries_json, winners_json, created_at, updated_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         """,
         (
             str(msg.id),
@@ -544,6 +638,7 @@ async def publish_giveaway(
             "[]",
             "[]",
             now,
+            now,
         ),
     )
     await bot.sync_api(
@@ -556,6 +651,7 @@ async def publish_giveaway(
             "image_url": image_url,
             "winners_count": winners_count,
             "host_id": str(host.id),
+            "created_at": now,
             "starts_at": starts_at,
             "ends_at": ends_at,
             "booster_mult": booster_mult,
