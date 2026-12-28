@@ -58,6 +58,7 @@ def init_schema(force: bool = False) -> None:
             booster_mult INTEGER NOT NULL DEFAULT 1,
             entries_json TEXT NOT NULL DEFAULT '[]',
             winners_json TEXT NOT NULL DEFAULT '[]',
+            created_at BIGINT NOT NULL DEFAULT 0,
             updated_at BIGINT NOT NULL
         )
         """,
@@ -79,6 +80,24 @@ def init_schema(force: bool = False) -> None:
             expires_at BIGINT NOT NULL
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS listing_images (
+            id TEXT PRIMARY KEY,
+            trade_id TEXT NOT NULL,
+            image_data BYTEA NOT NULL,
+            content_type TEXT NOT NULL,
+            created_at BIGINT NOT NULL
+        )
+        """ if IS_POSTGRES else """
+        CREATE TABLE IF NOT EXISTS listing_images (
+            id TEXT PRIMARY KEY,
+            trade_id TEXT NOT NULL,
+            image_data BLOB NOT NULL,
+            content_type TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS listing_images_trade_idx ON listing_images (trade_id)",
         """
         CREATE TABLE IF NOT EXISTS vouches (
             id SERIAL PRIMARY KEY,
@@ -129,6 +148,94 @@ def init_schema(force: bool = False) -> None:
         )
         """,
         """
+        CREATE TABLE IF NOT EXISTS member_profiles (
+            discord_id TEXT PRIMARY KEY,
+            username TEXT NOT NULL,
+            display_name TEXT NOT NULL DEFAULT '',
+            avatar_hash TEXT NOT NULL DEFAULT '',
+            public_profile INTEGER NOT NULL DEFAULT 0,
+            accent_color TEXT NOT NULL DEFAULT 'violet',
+            created_at BIGINT NOT NULL,
+            updated_at BIGINT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS member_preferences (
+            discord_id TEXT PRIMARY KEY,
+            push_enabled INTEGER NOT NULL DEFAULT 0,
+            games_json TEXT NOT NULL DEFAULT '[\"SAB\",\"MM2\"]',
+            muted_categories_json TEXT NOT NULL DEFAULT '[]',
+            event_reminders INTEGER NOT NULL DEFAULT 1,
+            quiet_start TEXT NOT NULL DEFAULT '',
+            quiet_end TEXT NOT NULL DEFAULT '',
+            created_at BIGINT NOT NULL,
+            updated_at BIGINT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+            endpoint TEXT PRIMARY KEY,
+            discord_id TEXT NOT NULL,
+            subscription_json TEXT NOT NULL,
+            created_at BIGINT NOT NULL,
+            updated_at BIGINT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx ON push_subscriptions (discord_id)",
+        """
+        CREATE TABLE IF NOT EXISTS notification_history (
+            id SERIAL PRIMARY KEY,
+            discord_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            target_url TEXT NOT NULL DEFAULT '/',
+            created_at BIGINT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued'
+        )
+        """ if IS_POSTGRES else """
+        CREATE TABLE IF NOT EXISTS notification_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            discord_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            target_url TEXT NOT NULL DEFAULT '/',
+            created_at INTEGER NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued'
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS site_notices (
+            id INTEGER PRIMARY KEY,
+            title TEXT NOT NULL,
+            body TEXT NOT NULL,
+            severity TEXT NOT NULL DEFAULT 'info',
+            active INTEGER NOT NULL DEFAULT 0,
+            updated_by TEXT NOT NULL,
+            updated_at BIGINT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS community_suggestions (
+            id TEXT PRIMARY KEY,
+            author_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            details TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            created_at BIGINT NOT NULL,
+            updated_at BIGINT NOT NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS community_suggestion_votes (
+            suggestion_id TEXT NOT NULL,
+            member_id TEXT NOT NULL,
+            created_at BIGINT NOT NULL,
+            PRIMARY KEY (suggestion_id, member_id)
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS community_suggestions_status_idx ON community_suggestions (status, created_at)",
+        "CREATE INDEX IF NOT EXISTS community_suggestion_votes_member_idx ON community_suggestion_votes (member_id)",
+        """
         CREATE TABLE IF NOT EXISTS audit_logs (
             id SERIAL PRIMARY KEY,
             actor_id TEXT NOT NULL,
@@ -159,6 +266,12 @@ def init_schema(force: bool = False) -> None:
                     cur.execute(sql)
                 cur.execute("ALTER TABLE giveaways ADD COLUMN IF NOT EXISTS starts_at BIGINT NOT NULL DEFAULT 0")
                 cur.execute("ALTER TABLE giveaways ADD COLUMN IF NOT EXISTS image_url TEXT")
+                cur.execute("ALTER TABLE giveaways ADD COLUMN IF NOT EXISTS created_at BIGINT NOT NULL DEFAULT 0")
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'other'")
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT ''")
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS images_json TEXT NOT NULL DEFAULT '[]'")
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS updated_at BIGINT NOT NULL DEFAULT 0")
+                cur.execute("ALTER TABLE trades ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'discord'")
             conn.commit()
     else:
         conn = _sqlite_conn()
@@ -170,6 +283,18 @@ def init_schema(force: bool = False) -> None:
                 conn.execute("ALTER TABLE giveaways ADD COLUMN starts_at INTEGER NOT NULL DEFAULT 0")
             if "image_url" not in columns:
                 conn.execute("ALTER TABLE giveaways ADD COLUMN image_url TEXT")
+            if "created_at" not in columns:
+                conn.execute("ALTER TABLE giveaways ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0")
+            trade_columns = {row["name"] for row in conn.execute("PRAGMA table_info(trades)")}
+            for name, definition in (
+                ("category", "TEXT NOT NULL DEFAULT 'other'"),
+                ("notes", "TEXT NOT NULL DEFAULT ''"),
+                ("images_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("updated_at", "INTEGER NOT NULL DEFAULT 0"),
+                ("source", "TEXT NOT NULL DEFAULT 'discord'"),
+            ):
+                if name not in trade_columns:
+                    conn.execute(f"ALTER TABLE trades ADD COLUMN {name} {definition}")
             conn.commit()
         finally:
             conn.close()
