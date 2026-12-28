@@ -149,17 +149,15 @@
       pointer-events: none;
     }
     .brand-name {
-      color: transparent;
-      background: linear-gradient(105deg, #f8f6ff 10%, #c4b8ff 38%, #f3d49e 52%, #f8f6ff 72%);
-      background-size: 220% 100%;
-      background-clip: text;
-      -webkit-background-clip: text;
+      color: var(--text);
       font: 760 16px/1.1 var(--display);
       letter-spacing: .035em;
-      animation: logo-shine 8s linear infinite, logo-glow 3.6s ease-in-out infinite;
+      animation: logo-glow 3.6s ease-in-out infinite;
     }
     .brand-name > span, .loader-brand > span {
       display: inline-block;
+      color: var(--text);
+      -webkit-text-fill-color: var(--text);
       animation: letter-glow 2.8s ease-in-out infinite;
     }
     .brand-name > span:nth-child(1), .loader-brand > span:nth-child(1) { animation-delay: 0ms; }
@@ -235,14 +233,10 @@
     }
     .loader-mark .icon { width: 36px; height: 36px; stroke-width: 1.35; }
     .loader-brand {
-      color: transparent;
-      background: linear-gradient(100deg, #fff, #c4b8ff 48%, #f3d49e 68%, #fff);
-      background-size: 220% 100%;
-      background-clip: text;
-      -webkit-background-clip: text;
+      color: var(--text);
       font: 800 17px/1 var(--display);
       letter-spacing: .2em;
-      animation: logo-shine 4s linear infinite, logo-glow 2.8s ease-in-out infinite;
+      animation: logo-glow 2.8s ease-in-out infinite;
     }
     .loader-copy { color: var(--muted); font-size: 10px; letter-spacing: .04em; }
     .loader-track { width: 158px; height: 3px; overflow: hidden; margin-top: 3px; border-radius: 5px; background: rgba(255,255,255,.09); }
@@ -569,6 +563,13 @@
     .trade-toolbar .button { min-height: 40px; }
     .trade-toolbar .button.active { color: var(--lavender-bright); border-color: rgba(167,149,255,.3); background: var(--lavender-soft); }
     .trade-safety-note { margin: 0 0 14px; color: var(--muted); font-size: 10px; line-height: 1.6; }
+    .safety-guide { margin: 0 0 16px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-small); background: rgba(17,19,31,.74); }
+    .safety-guide > summary { padding: 12px 14px; color: var(--text); font-size: 11px; font-weight: 700; cursor: pointer; }
+    .safety-guide > summary:focus-visible { outline: 2px solid var(--lavender-bright); outline-offset: -3px; }
+    .safety-guide[open] > summary { border-bottom: 1px solid var(--line); }
+    .safety-guide-content { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; padding: 14px; }
+    .safety-guide-content h3 { margin: 0 0 5px; color: var(--text); font-size: 10px; }
+    .safety-guide-content p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
     .trade-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
     .trade-card {
       --trade-accent: var(--lavender-bright);
@@ -717,6 +718,7 @@
       .trade-search { flex-basis: 100%; }
       .trade-filter { flex: 1 1 120px; }
       .trade-toolbar .button { flex: 1 1 auto; }
+      .safety-guide-content { grid-template-columns: 1fr; }
       .channel-callout { align-items: flex-start; flex-wrap: wrap; }
       .callout-links { width: 100%; margin-left: 41px; }
       .section-head { align-items: flex-start; }
