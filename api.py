@@ -117,6 +117,8 @@ async def public_features() -> JSONResponse:
                 and DISCORD_OAUTH_CLIENT_SECRET
                 and DISCORD_OAUTH_REDIRECT_URI
                 and len(SESSION_SECRET) >= 32
+                and DISCORD_TOKEN
+                and DISCORD_GUILD_ID.isdigit()
             ),
             "browser_push_enabled": bool(VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and VAPID_CLAIMS_EMAIL),
             "vapid_public_key": VAPID_PUBLIC_KEY,
@@ -536,6 +538,23 @@ def _require_discord_oauth() -> None:
         raise HTTPException(status_code=503, detail="Discord sign-in is not configured.")
     if len(SESSION_SECRET) < 32:
         raise HTTPException(status_code=503, detail="Secure website sessions are not configured.")
+    if not DISCORD_TOKEN or not DISCORD_GUILD_ID.isdigit():
+        raise HTTPException(status_code=503, detail="Automatic Discord server joining is not configured.")
+
+
+async def _add_oauth_user_to_guild(session: aiohttp.ClientSession, access_token: str, discord_id: str) -> None:
+    url = f"https://discord.com/api/v10/guilds/{DISCORD_GUILD_ID}/members/{discord_id}"
+    async with session.put(
+        url,
+        headers={"Authorization": f"Bot {DISCORD_TOKEN}"},
+        json={"access_token": access_token},
+    ) as response:
+        if response.status not in (201, 204):
+            print(f"[oauth] Automatic guild join returned HTTP {response.status}.")
+            raise HTTPException(
+                status_code=502,
+                detail="Discord couldn't add you to the KINGONS server. Please use the Join Discord link and try signing in again.",
+            )
 
 
 @app.get("/auth/discord", name="discord_oauth_start")
@@ -547,7 +566,7 @@ async def discord_oauth_start(request: Request) -> RedirectResponse:
             "client_id": DISCORD_OAUTH_CLIENT_ID,
             "redirect_uri": DISCORD_OAUTH_REDIRECT_URI,
             "response_type": "code",
-            "scope": "identify guilds.members.read",
+            "scope": "identify guilds.members.read guilds.join",
             "state": state,
         }
     )
@@ -601,6 +620,11 @@ async def discord_oauth_callback(request: Request) -> RedirectResponse:
                     raise HTTPException(status_code=502, detail="Discord could not verify your account.")
                 discord_user = await response.json()
 
+            discord_id = str(discord_user.get("id") or "")
+            if not discord_id.isdigit():
+                raise HTTPException(status_code=502, detail="Discord returned an invalid account identifier.")
+            await _add_oauth_user_to_guild(session, access_token, discord_id)
+
             staff = False
             if DISCORD_GUILD_ID.isdigit() and DISCORD_STAFF_ROLE_ID.isdigit():
                 member_url = f"https://discord.com/api/v10/users/@me/guilds/{DISCORD_GUILD_ID}/member"
@@ -615,9 +639,6 @@ async def discord_oauth_callback(request: Request) -> RedirectResponse:
     except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
         raise HTTPException(status_code=502, detail="Discord sign-in is temporarily unavailable.") from exc
 
-    discord_id = str(discord_user.get("id") or "")
-    if not discord_id.isdigit():
-        raise HTTPException(status_code=502, detail="Discord returned an invalid account identifier.")
     username = str(discord_user.get("username") or "Member")[:64]
     display_name = str(discord_user.get("global_name") or username)[:64]
     avatar_hash = str(discord_user.get("avatar") or "")[:128]
