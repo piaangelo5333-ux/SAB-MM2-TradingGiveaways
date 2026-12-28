@@ -1,4 +1,4 @@
-const CACHE_NAME = "kingons-shell-v4";
+const CACHE_NAME = "kingons-shell-v6";
 const SHELL_URLS = [
   "/",
   "/static/css/app.css",
