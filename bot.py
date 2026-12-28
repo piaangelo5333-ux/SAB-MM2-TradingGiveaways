@@ -302,7 +302,7 @@ class HubBot(commands.Bot):
     async def maintenance_loop(self) -> None:
         try:
             now = int(time.time())
-            db.execute("UPDATE trades SET status='expired' WHERE status='active' AND expires_at <= ?", (now,))
+            db.execute("UPDATE trades SET status='expired', updated_at=? WHERE status='active' AND expires_at <= ?", (now, now))
             starting = db.fetch_all(
                 "SELECT * FROM giveaways WHERE status='upcoming' AND starts_at <= ?",
                 (now,),
