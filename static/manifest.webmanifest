@@ -1,0 +1,24 @@
+{
+  "name": "KINGONS - SAB & MM2 Trading and Giveaways",
+  "short_name": "KINGONS",
+  "description": "A community for SAB and MM2 trading, giveaways, and player connections.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#090a12",
+  "theme_color": "#090a12",
+  "icons": [
+    {
+      "src": "/static/images/kingons-app-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/images/kingons-app-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
