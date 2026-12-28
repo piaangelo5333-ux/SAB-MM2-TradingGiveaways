@@ -708,6 +708,7 @@
     .notification-history-row strong { display: block; color: var(--text); font-size: 10px; }
     .staff-dialog > section { margin-top: 17px; }
     .staff-dialog > section h3 { margin: 0 0 8px; font: 720 12px/1.3 var(--display); }
+    .staff-presence-form { display: grid; gap: 8px; }
     .staff-filters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 12px 0; }
     .staff-filters label { display: grid; gap: 5px; color: var(--muted); font-size: 9px; }
     .staff-filters select, .staff-filters input { width: 100%; min-height: 35px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--panel-raised); font: inherit; }
