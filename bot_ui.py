@@ -169,7 +169,7 @@ def build_card_layout(
                 await interaction.response.send_message(f"◈ Cooldown: **{rem}s** left.", ephemeral=True)
                 return
             new_exp = now + int(CFG["trade_expiry_hours"]) * 3600
-            db.execute("UPDATE trades SET last_bump=?, expires_at=? WHERE id=?", (now, new_exp, rec["id"]))
+            db.execute("UPDATE trades SET last_bump=?, expires_at=?, updated_at=? WHERE id=?", (now, new_exp, now, rec["id"]))
             await interaction.response.send_message("↑ Bumped & timer refreshed.", ephemeral=True)
             await bot.sync_api("trade", {**rec, "last_bump": now, "expires_at": new_exp})
 
@@ -181,7 +181,7 @@ def build_card_layout(
             if str(interaction.user.id) != rec["user_id"] and not is_staff:
                 await interaction.response.send_message("× Only owner or staff can close.", ephemeral=True)
                 return
-            db.execute("UPDATE trades SET status='completed' WHERE id=?", (rec["id"],))
+            db.execute("UPDATE trades SET status='completed', updated_at=? WHERE id=?", (int(time.time()), rec["id"]))
             closed = build_card_layout(
                 f"{rec['game']} TRADE  •  COMPLETED",
                 [
