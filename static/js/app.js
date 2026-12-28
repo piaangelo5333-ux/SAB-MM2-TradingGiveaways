@@ -1,17 +1,34 @@
     const PAGE_PARAMS = new URLSearchParams(window.location.search);
+    const MEMBER_PAGE_ID = window.location.pathname.match(/^\/members\/(\d+)\/?$/)?.[1] || "";
     const SAVED_TRADES_KEY = "kingons:saved-trades";
+    const THEME_KEY = "kingons:theme";
+    let THEME = loadTheme();
     let STATE = { giveaways: [], trades: [], audits: [], sync: {}, community: {} };
     let FILTER = "live";
-    let VIEW = PAGE_PARAMS.get("view") === "trades" ? "trades" : "giveaways";
+    let VIEW = MEMBER_PAGE_ID ? "profile" : ["trades", "ideas"].includes(PAGE_PARAMS.get("view")) ? PAGE_PARAMS.get("view") : "giveaways";
     let TRADE_QUERY = PAGE_PARAMS.get("q") || "";
     let TRADE_GAME = ["SAB", "MM2"].includes(PAGE_PARAMS.get("game")) ? PAGE_PARAMS.get("game") : "all";
     let TRADE_STATUS = ["completed", "all"].includes(PAGE_PARAMS.get("status")) ? PAGE_PARAMS.get("status") : "active";
+    let TRADE_CATEGORY = ["pets", "weapons", "collectibles", "currency", "other"].includes(PAGE_PARAMS.get("category")) ? PAGE_PARAMS.get("category") : "all";
+    let TRADE_DIRECTION = ["offering", "wanting"].includes(PAGE_PARAMS.get("direction")) ? PAGE_PARAMS.get("direction") : "all";
+    let TRADE_SORT = ["newest", "expiring"].includes(PAGE_PARAMS.get("sort")) ? PAGE_PARAMS.get("sort") : "updated";
     let FAVORITES_ONLY = PAGE_PARAMS.get("saved") === "1";
     let SAVED_TRADES = loadSavedTrades();
     let loaded = false;
     let refreshing = false;
     let previousGiveaways = null;
     let ENTRY_INCREASES = new Set();
+    let ACCOUNT = null;
+    let ACCOUNT_LISTINGS = [];
+    let MEMBER_REPORTS = [];
+    let STAFF_REPORTS = [];
+    let STAFF_LISTINGS = [];
+    let STAFF_SUGGESTIONS = [];
+    let MEMBER_NOTIFICATIONS = null;
+    let PUSH_PUBLIC_KEY = "";
+    let PUSH_CONFIGURED = false;
+    let EDITING_LISTING_ID = "";
+    let PREVIEW_OBJECT_URLS = [];
     let loaderTipTimer = null;
     const LOADER_TIPS = [
       "Finding the latest community drops",
@@ -54,7 +71,7 @@
     );
     const safeHttpUrl = value => {
       try {
-        const url = new URL(String(value || ""));
+        const url = new URL(String(value || ""), window.location.origin);
         return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
       } catch (_) {
         return "";
@@ -68,6 +85,90 @@
       const value = String(game || "MIXED").toUpperCase();
       return value === "SAB" || value === "MM2" ? value : "COMMUNITY";
     };
+    const ITEM_ALIASES = new Map([
+      ["sbe", "strawberry elephant"],
+      ["strawberryelephant", "strawberry elephant"],
+      ["sab", "steal a brainrot"],
+      ["mm2", "murder mystery 2"],
+      ["harv", "harvester"],
+      ["icep", "icepiercer"],
+      ["cds", "candy set"]
+    ]);
+
+    function normalizeSearchText(value) {
+      return String(value || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim()
+        .replace(/\s+/g, " ");
+    }
+
+    function searchVariants(value) {
+      const normalized = normalizeSearchText(value);
+      if (!normalized) return [];
+      const variants = new Set([normalized]);
+      const words = normalized.split(" ").map(word => ITEM_ALIASES.get(word) || word);
+      variants.add(words.join(" "));
+      for (const word of normalized.split(" ")) {
+        if (ITEM_ALIASES.has(word)) variants.add(ITEM_ALIASES.get(word));
+      }
+      for (const [alias, canonical] of ITEM_ALIASES) {
+        if (normalized === canonical) variants.add(alias);
+      }
+      return [...variants];
+    }
+
+    function tradeCategory(trade) {
+      const declared = normalizeSearchText(trade.category);
+      if (["pets", "weapons", "collectibles", "currency"].includes(declared)) return declared;
+      const text = normalizeSearchText(`${trade.offering || ""} ${trade.wanting || ""}`);
+      if (/\b(pet|pets|brainrot|elephant|dragon|trait|adopt)\b/.test(text)) return "pets";
+      if (/\b(weapon|weapons|knife|knives|blade|gun|revolver|sword)\b/.test(text)) return "weapons";
+      if (/\b(currency|gem|gems|coin|coins|cash|token|candy)\b/.test(text)) return "currency";
+      if (/\b(collectible|collectibles|limited|crate|crates|box|boxes|skin|skins)\b/.test(text)) return "collectibles";
+      return "other";
+    }
+
+    function editDistance(left, right) {
+      if (Math.abs(left.length - right.length) > 2) return 3;
+      const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+      for (let i = 1; i <= left.length; i += 1) {
+        const current = [i];
+        for (let j = 1; j <= right.length; j += 1) {
+          current[j] = Math.min(
+            current[j - 1] + 1,
+            previous[j] + 1,
+            previous[j - 1] + (left[i - 1] === right[j - 1] ? 0 : 1)
+          );
+        }
+        previous.splice(0, previous.length, ...current);
+      }
+      return previous[right.length];
+    }
+
+    function likelySearchMatches(query, trades) {
+      const words = normalizeSearchText(query).split(" ").filter(word => word.length >= 4);
+      if (!words.length) return [];
+      const candidates = new Set();
+      for (const trade of trades) {
+        for (const phrase of [trade.offering, trade.wanting]) {
+          const normalized = normalizeSearchText(phrase);
+          if (normalized) candidates.add(normalized);
+        }
+      }
+      return [...candidates]
+        .map(candidate => {
+          const candidateWords = candidate.split(" ");
+          const score = Math.min(...words.map(word => Math.min(...candidateWords.map(item => editDistance(word, item)))));
+          return { candidate, score };
+        })
+        .filter(item => item.score > 0 && item.score <= 2)
+        .sort((left, right) => left.score - right.score || left.candidate.localeCompare(right.candidate))
+        .slice(0, 3)
+        .map(item => item.candidate);
+    }
 
     function toast(message) {
       const el = document.getElementById("toast");
@@ -106,6 +207,25 @@
       }
     }
 
+    function loadTheme() {
+      try {
+        return localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark";
+      } catch (error) {
+        console.warn("Theme preference could not be loaded from this browser.", error);
+        return "dark";
+      }
+    }
+
+    function applyTheme() {
+      document.documentElement.dataset.theme = THEME;
+      const lightActive = THEME === "light";
+      const button = document.getElementById("themeToggle");
+      button.textContent = lightActive ? "☾" : "☼";
+      button.setAttribute("aria-label", `Switch to ${lightActive ? "dark" : "light"} theme`);
+      button.title = `Switch to ${lightActive ? "dark" : "light"} theme`;
+      document.querySelector('meta[name="theme-color"]').content = lightActive ? "#f3f2f8" : "#090a12";
+    }
+
     function saveSavedTrades() {
       try {
         localStorage.setItem(SAVED_TRADES_KEY, JSON.stringify([...SAVED_TRADES]));
@@ -116,6 +236,260 @@
       }
     }
 
+    async function loadAccount() {
+      try {
+        const featuresResponse = await fetch("/api/features", { cache: "no-store" });
+        if (!featuresResponse.ok) throw new Error(`Feature settings request failed (${featuresResponse.status})`);
+        const features = await featuresResponse.json();
+        PUSH_PUBLIC_KEY = String(features.vapid_public_key || "");
+        PUSH_CONFIGURED = Boolean(features.browser_push_enabled && PUSH_PUBLIC_KEY);
+        document.getElementById("signInBtn").hidden = !features.discord_login_enabled;
+        document.getElementById("suggestionSignInHint").textContent = features.discord_login_enabled
+          ? "Sign in with Discord to submit or vote. New ideas appear after staff review."
+          : "Discord login is not configured yet, so idea submission and voting are unavailable.";
+        document.getElementById("pushEnableBtn").disabled = !PUSH_CONFIGURED;
+        document.getElementById("pushTestBtn").disabled = !PUSH_CONFIGURED;
+        if (!features.discord_login_enabled) return;
+
+        const response = await fetch("/api/me", { cache: "no-store" });
+        if (response.status === 401) return;
+        if (!response.ok) throw new Error(`Account request failed (${response.status})`);
+        ACCOUNT = await response.json();
+        document.getElementById("signInBtn").hidden = true;
+        const accountButton = document.getElementById("accountBtn");
+        accountButton.hidden = false;
+        accountButton.textContent = ACCOUNT.display_name || ACCOUNT.username || "Account";
+        document.getElementById("accountIdentity").textContent = `Signed in as ${ACCOUNT.display_name || ACCOUNT.username}`;
+        document.getElementById("publicProfileToggle").checked = Boolean(ACCOUNT.public_profile);
+        document.getElementById("profileAccentSelect").value = ACCOUNT.accent_color || "violet";
+        const profileLink = document.getElementById("publicProfileLink");
+        profileLink.href = `/members/${encodeURIComponent(ACCOUNT.id)}`;
+        profileLink.hidden = !ACCOUNT.public_profile;
+        document.getElementById("createListingBtn").hidden = false;
+        document.getElementById("staffDashboardBtn").hidden = !ACCOUNT.staff;
+        await loadAccountListings();
+        await loadAccountReports();
+        await loadNotificationSettings();
+        if (PAGE_PARAMS.has("signed-in") || PAGE_PARAMS.get("account") === "1") {
+          document.getElementById("accountDialog").showModal();
+        }
+      } catch (error) {
+        console.error("Could not load website account settings.", error);
+      }
+    }
+
+    async function accountApi(path, options = {}) {
+      const response = await fetch(path, {
+        ...options,
+        headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+        cache: "no-store"
+      });
+      let payload = {};
+      try {
+        payload = await response.json();
+      } catch (error) {
+        if (response.ok) throw new Error("The server returned an invalid account response.");
+      }
+      if (!response.ok) throw new Error(payload.detail || `Account request failed (${response.status}).`);
+      return payload;
+    }
+
+    async function loadAccountListings() {
+      try {
+        const result = await accountApi("/api/me/trades");
+        ACCOUNT_LISTINGS = Array.isArray(result.trades) ? result.trades : [];
+        renderAccountListings();
+      } catch (error) {
+        console.error("Could not load member listings.", error);
+        document.getElementById("accountListings").textContent = "Your listings could not be loaded.";
+      }
+    }
+
+    async function loadAccountReports() {
+      try {
+        const result = await accountApi("/api/me/reports");
+        MEMBER_REPORTS = Array.isArray(result.reports) ? result.reports : [];
+        document.getElementById("accountReports").innerHTML = MEMBER_REPORTS.length
+          ? MEMBER_REPORTS.map(report => `<div class="notification-history-row"><strong>Report #${esc(report.id)} · ${esc(report.status)}</strong>${esc(report.reason)} · ${esc(relativeTime(report.created_at))}</div>`).join("")
+          : `<p class="account-privacy-note">You have no submitted reports.</p>`;
+      } catch (error) {
+        console.error("Could not load report status.", error);
+        document.getElementById("accountReports").textContent = "Your report statuses could not be loaded.";
+      }
+    }
+
+    function renderStaffDashboard() {
+      const status = document.getElementById("staffReportStatusFilter").value;
+      const dateValue = document.getElementById("staffReportDateFilter").value;
+      const after = dateValue ? Date.parse(`${dateValue}T00:00:00Z`) / 1000 : 0;
+      const reports = STAFF_REPORTS.filter(report =>
+        (status === "all" || report.status === status) && Number(report.created_at) >= after
+      );
+      document.getElementById("staffSummary").textContent =
+        `${STAFF_REPORTS.filter(report => report.status === "open").length} open reports · ${STAFF_REPORTS.length} recent reports · ${STAFF_LISTINGS.length} website listings · ${STAFF_SUGGESTIONS.length} ideas awaiting review`;
+      document.getElementById("staffReports").innerHTML = reports.length
+        ? reports.map(report => {
+          const proof = safeHttpUrl(report.proof_url);
+          return `<article class="staff-item"><strong>Report #${esc(report.id)} · ${esc(report.status)}</strong><p>Reporter ${esc(report.reporter_id)} → ${esc(report.target_id)}<br>${esc(report.reason)}</p>${proof ? `<a class="text-action" href="${esc(proof)}" target="_blank" rel="noopener noreferrer">Open evidence</a>` : ""}<div class="staff-item-actions"><select aria-label="Status for report ${esc(report.id)}" data-report-status="${esc(report.id)}"><option value="open">Open</option><option value="reviewing">Reviewing</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option></select><button type="button" data-save-report="${esc(report.id)}">Save status</button></div></article>`;
+        }).join("")
+        : `<p class="account-privacy-note">No reports match these filters.</p>`;
+      document.querySelectorAll("[data-report-status]").forEach(select => {
+        const report = STAFF_REPORTS.find(item => String(item.id) === select.dataset.reportStatus);
+        if (report) select.value = report.status;
+      });
+      document.getElementById("staffListings").innerHTML = STAFF_LISTINGS.length
+        ? STAFF_LISTINGS.map(trade => `<article class="staff-item"><strong>${esc(trade.game)} · ${esc(trade.offering)}</strong><p>${esc(trade.username)} wants ${esc(trade.wanting)} · ${esc(trade.status)}</p><div class="staff-item-actions"><select aria-label="Status for listing ${esc(trade.id)}" data-trade-status="${esc(trade.id)}"><option value="active">Visible</option><option value="completed">Completed</option><option value="hidden">Hide for review</option></select><button type="button" data-moderate-trade="${esc(trade.id)}">Save listing status</button></div></article>`).join("")
+        : `<p class="account-privacy-note">No website listings to review.</p>`;
+      document.querySelectorAll("[data-trade-status]").forEach(select => {
+        const trade = STAFF_LISTINGS.find(item => String(item.id) === select.dataset.tradeStatus);
+        if (trade) select.value = trade.status === "hidden" ? "hidden" : trade.status === "completed" ? "completed" : "active";
+      });
+      document.getElementById("staffSuggestions").innerHTML = STAFF_SUGGESTIONS.length
+        ? STAFF_SUGGESTIONS.map(suggestion => `<article class="staff-item"><strong>${esc(suggestion.title)}</strong><p>${esc(suggestion.details)}</p><p>Submitted ${esc(relativeTime(suggestion.created_at))}</p><div class="staff-item-actions"><button type="button" data-review-suggestion="${esc(suggestion.id)}" data-review-status="approved">Approve</button><button type="button" data-review-suggestion="${esc(suggestion.id)}" data-review-status="rejected">Reject</button></div></article>`).join("")
+        : `<p class="account-privacy-note">No ideas are waiting for review.</p>`;
+    }
+
+    async function loadStaffDashboard() {
+      try {
+        const [reports, listings, notice, suggestions] = await Promise.all([
+          accountApi("/api/staff/reports"),
+          accountApi("/api/staff/trades"),
+          accountApi("/api/staff/notice"),
+          accountApi("/api/staff/suggestions")
+        ]);
+        STAFF_REPORTS = Array.isArray(reports.reports) ? reports.reports : [];
+        STAFF_LISTINGS = Array.isArray(listings.trades) ? listings.trades : [];
+        STAFF_SUGGESTIONS = Array.isArray(suggestions.suggestions) ? suggestions.suggestions : [];
+        if (notice.notice) {
+          document.getElementById("siteNoticeTitleInput").value = notice.notice.title;
+          document.getElementById("siteNoticeBodyInput").value = notice.notice.body;
+          document.getElementById("siteNoticeSeverity").value = notice.notice.severity;
+          document.getElementById("siteNoticeActive").checked = Boolean(notice.notice.active);
+        }
+        renderStaffDashboard();
+        updateSiteNoticePreview();
+      } catch (error) {
+        console.error("Staff dashboard could not be loaded.", error);
+        document.getElementById("staffReports").textContent = error.message;
+      }
+    }
+
+    function renderNotificationHistory() {
+      const container = document.getElementById("notificationHistory");
+      const history = MEMBER_NOTIFICATIONS?.history || [];
+      container.innerHTML = history.length
+        ? history.map(item => `<div class="notification-history-row"><strong>${esc(item.title)} · ${esc(item.status)}</strong>${esc(item.body)} · ${esc(relativeTime(item.created_at))}</div>`).join("")
+        : `<p class="account-privacy-note">No browser alerts have been sent yet.</p>`;
+    }
+
+    async function loadNotificationSettings() {
+      try {
+        MEMBER_NOTIFICATIONS = await accountApi("/api/me/notifications");
+        const selectedGames = new Set(MEMBER_NOTIFICATIONS.games || ["SAB", "MM2"]);
+        const mutedCategories = new Set(MEMBER_NOTIFICATIONS.muted_categories || []);
+        document.querySelectorAll('input[name="notifyGame"]').forEach(input => { input.checked = selectedGames.has(input.value); });
+        document.querySelectorAll('input[name="mutedCategory"]').forEach(input => { input.checked = mutedCategories.has(input.value); });
+        document.getElementById("eventReminderToggle").checked = Boolean(MEMBER_NOTIFICATIONS.event_reminders);
+        document.getElementById("quietStart").value = MEMBER_NOTIFICATIONS.quiet_start || "";
+        document.getElementById("quietEnd").value = MEMBER_NOTIFICATIONS.quiet_end || "";
+        const isSubscribed = Number(MEMBER_NOTIFICATIONS.subscription_count) > 0;
+        document.getElementById("pushStatus").textContent = !PUSH_CONFIGURED
+          ? "Push alerts are unavailable until the server’s VAPID keys are configured."
+          : isSubscribed
+            ? "At least one browser is subscribed. Quiet hours use UTC."
+            : "No browser is subscribed yet. Enable notifications on this browser to receive alerts.";
+        document.getElementById("pushDisableBtn").disabled = !isSubscribed;
+        document.getElementById("pushTestBtn").disabled = !PUSH_CONFIGURED || !isSubscribed;
+        renderNotificationHistory();
+      } catch (error) {
+        console.error("Could not load notification settings.", error);
+        document.getElementById("pushStatus").textContent = error.message;
+      }
+    }
+
+    function collectNotificationPreferences(pushEnabled) {
+      return {
+        push_enabled: pushEnabled,
+        games: [...document.querySelectorAll('input[name="notifyGame"]:checked')].map(input => input.value),
+        muted_categories: [...document.querySelectorAll('input[name="mutedCategory"]:checked')].map(input => input.value),
+        event_reminders: document.getElementById("eventReminderToggle").checked,
+        quiet_start: document.getElementById("quietStart").value,
+        quiet_end: document.getElementById("quietEnd").value
+      };
+    }
+
+    function decodeApplicationKey(value) {
+      const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+      const decoded = atob(base64 + "=".repeat((4 - base64.length % 4) % 4));
+      return Uint8Array.from(decoded, character => character.charCodeAt(0));
+    }
+
+    function renderAccountListings() {
+      const container = document.getElementById("accountListings");
+      if (!ACCOUNT_LISTINGS.length) {
+        container.innerHTML = `<p class="account-listing-copy">You haven’t posted any listings yet.</p>`;
+        return;
+      }
+      container.innerHTML = ACCOUNT_LISTINGS.map(trade => {
+        const websiteListing = trade.source === "website";
+        const canEdit = websiteListing && ["active", "expired"].includes(String(trade.status).toLowerCase());
+        const expiryLabel = Number(trade.expires_at) > Date.now() / 1000
+          ? `in ${durationLabel(trade.expires_at)}`
+          : `expired ${relativeTime(trade.expires_at)}`;
+        const actions = canEdit
+          ? `${trade.status === "expired" ? `<button type="button" data-renew-listing="${esc(trade.id)}">Renew 24h</button>` : ""}<button type="button" data-edit-listing="${esc(trade.id)}">Edit</button><button type="button" data-withdraw-listing="${esc(trade.id)}">Close</button>`
+          : `<span class="account-listing-copy"><small>Manage in Discord</small></span>`;
+        return `<div class="account-listing-row"><div class="account-listing-copy">${esc(trade.game)} · ${esc(trade.offering)}<small>${esc(trade.status)} · ${esc(expiryLabel)}</small></div><div class="account-listing-actions">${actions}</div></div>`;
+      }).join("");
+    }
+
+    function openListingForm(trade = null) {
+      const form = document.getElementById("listingForm");
+      form.reset();
+      EDITING_LISTING_ID = trade ? String(trade.id) : "";
+      document.getElementById("listingDialogTitle").textContent = trade ? "Edit your listing" : "Create a listing";
+      document.getElementById("listingSubmitBtn").textContent = trade ? "Save listing changes" : "Publish listing";
+      if (trade) {
+        document.getElementById("listingGame").value = trade.game;
+        document.getElementById("listingCategory").value = trade.category || "other";
+        document.getElementById("listingOffering").value = trade.offering || "";
+        document.getElementById("listingWanting").value = trade.wanting || "";
+        document.getElementById("listingNotes").value = trade.notes || "";
+      }
+      updateListingPreview();
+      document.getElementById("listingDialog").showModal();
+    }
+
+    function updateListingPreview() {
+      document.getElementById("listingPreviewTitle").textContent = `${document.getElementById("listingGame").value} listing`;
+      document.getElementById("listingPreviewOffering").textContent = document.getElementById("listingOffering").value.trim() || "Your offer";
+      document.getElementById("listingPreviewWanting").textContent = document.getElementById("listingWanting").value.trim() || "Your request";
+      const notes = document.getElementById("listingPreviewNotes");
+      notes.textContent = document.getElementById("listingNotes").value.trim();
+      notes.hidden = !notes.textContent;
+      PREVIEW_OBJECT_URLS.forEach(URL.revokeObjectURL);
+      PREVIEW_OBJECT_URLS = [];
+      const preview = document.getElementById("listingPreviewImages");
+      preview.replaceChildren();
+      for (const file of Array.from(document.getElementById("listingImages").files || []).slice(0, 3)) {
+        const imageUrl = URL.createObjectURL(file);
+        PREVIEW_OBJECT_URLS.push(imageUrl);
+        const image = document.createElement("img");
+        image.src = imageUrl;
+        image.alt = `Preview of ${file.name}`;
+        preview.append(image);
+      }
+    }
+
+    function readImageFile(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.addEventListener("load", () => resolve(reader.result));
+        reader.addEventListener("error", () => reject(new Error(`Could not read ${file.name}.`)));
+        reader.readAsDataURL(file);
+      });
+    }
+
     function updateTradeUrl() {
       const url = new URL(window.location.href);
       url.searchParams.set("view", "trades");
@@ -123,6 +497,9 @@
         ["q", TRADE_QUERY.trim(), ""],
         ["game", TRADE_GAME, "all"],
         ["status", TRADE_STATUS, "active"],
+        ["category", TRADE_CATEGORY, "all"],
+        ["direction", TRADE_DIRECTION, "all"],
+        ["sort", TRADE_SORT, "updated"],
         ["saved", FAVORITES_ONLY ? "1" : "", ""]
       ]) {
         if (value && value !== defaultValue) url.searchParams.set(key, value);
@@ -333,9 +710,10 @@
       const upcoming = giveaways.filter(g => upcomingGiveaway(g, now)).sort((a,b) => Number(a.starts_at) - Number(b.starts_at));
       const archive = giveaways.filter(g => !liveGiveaway(g, now) && !upcomingGiveaway(g, now)).sort((a,b) => Number(b.updated_at || b.ends_at) - Number(a.updated_at || a.ends_at));
       const maxEntries = Math.max(0, ...active.map(g => Number(g.entries_count) || 0));
-      const current = FILTER === "live" ? active : FILTER === "upcoming" ? upcoming : archive;
+      const current = FILTER === "live" ? active : FILTER === "upcoming" ? upcoming : FILTER === "calendar" ? [...active, ...upcoming] : archive;
       const grid = document.getElementById("giveawayGrid");
       grid.classList.toggle("archive-view", FILTER === "archive");
+      document.getElementById("calendarExportBtn").disabled = currentCalendarEvents(giveaways, now).length === 0;
       document.getElementById("statLive").textContent = active.length;
       document.getElementById("statEntries").textContent = active.reduce((sum,g) => sum + (Number(g.entries_count) || 0), 0);
       document.getElementById("navGiveaways").textContent = active.length;
@@ -343,9 +721,13 @@
         ? `${active.length} live event${active.length === 1 ? "" : "s"} · sorted by closing time`
         : FILTER === "upcoming"
           ? `${upcoming.length} scheduled event${upcoming.length === 1 ? "" : "s"} · opening soon`
+          : FILTER === "calendar"
+            ? `${active.length + upcoming.length} live or upcoming event${active.length + upcoming.length === 1 ? "" : "s"} · grouped by month`
           : `${archive.length} past event${archive.length === 1 ? "" : "s"} · winners and results`;
       renderFeatured(active, giveaways);
-      grid.innerHTML = current.length
+      grid.innerHTML = FILTER === "calendar"
+        ? renderCalendarEvents(current)
+        : current.length
         ? current.map((g,i) => renderGiveawayCard(g,i,maxEntries)).join("")
         : FILTER === "live"
           ? emptyState("No live giveaways just yet", "New events show up here as soon as they launch. Join the Discord so you don't miss the next one.")
@@ -353,6 +735,116 @@
             ? emptyState("Nothing scheduled yet", "Upcoming giveaways will appear here before they open.")
             : emptyState("The archive is waiting", "Completed giveaways and their winner announcements will be collected here.");
       updateCountdowns();
+    }
+
+    function currentCalendarEvents(giveaways = STATE.giveaways || [], now = Date.now() / 1000) {
+      return giveaways
+        .filter(giveaway => {
+          const end = Number(giveaway.ends_at);
+          return Number.isFinite(end) && end > now &&
+            (liveGiveaway(giveaway, now) || upcomingGiveaway(giveaway, now));
+        })
+        .sort((left, right) => Number(left.starts_at || 0) - Number(right.starts_at || 0));
+    }
+
+    function renderCalendarEvents(events) {
+      if (!events.length) return emptyState("No upcoming events", "Scheduled giveaways will appear here with their start times.", "i-clock");
+      const groups = new Map();
+      events.forEach(event => {
+        const startsAt = Number(event.starts_at) || 0;
+        const date = startsAt > 0 ? new Date(startsAt * 1000) : null;
+        const month = date && Number.isFinite(date.getTime())
+          ? date.toLocaleDateString(undefined, { month: "long", year: "numeric" })
+          : "Date to be announced";
+        if (!groups.has(month)) groups.set(month, []);
+        groups.get(month).push({ event, date });
+      });
+      return `<div class="event-calendar">${[...groups.entries()].map(([month, items]) => `
+        <section class="calendar-month" aria-label="${esc(month)}">
+          <h3>${esc(month)}</h3>
+          ${items.map(({ event, date }) => {
+            const dateLabel = date
+              ? date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })
+              : "Start time to be announced";
+            const discordUrl = safeHttpUrl(event.discord_url);
+            return `<article class="calendar-event-row">
+              <div class="calendar-event-copy"><strong>${esc(event.prize || "Community giveaway")}</strong><span>${esc(gameName(event.game))} · ${esc(dateLabel)}</span></div>
+              <div class="card-actions"><button class="text-action" type="button" data-copy-giveaway="${esc(event.message_id)}">Copy details</button>${discordUrl ? `<a class="discord-link" href="${esc(discordUrl)}" target="_blank" rel="noopener noreferrer">Discord</a>` : ""}</div>
+            </article>`;
+          }).join("")}
+        </section>`).join("")}</div>`;
+    }
+
+    function escapeCalendarText(value) {
+      return String(value || "")
+        .replace(/\\/g, "\\\\")
+        .replace(/\r?\n/g, "\\n")
+        .replace(/,/g, "\\,")
+        .replace(/;/g, "\\;");
+    }
+
+    function foldCalendarLine(line) {
+      const encoder = new TextEncoder();
+      let output = "";
+      let chunk = "";
+      let bytes = 0;
+      for (const character of line) {
+        const size = encoder.encode(character).length;
+        if (bytes + size > 75) {
+          output += `${chunk}\r\n `;
+          chunk = character;
+          bytes = size;
+        } else {
+          chunk += character;
+          bytes += size;
+        }
+      }
+      return output + chunk;
+    }
+
+    function calendarTimestamp(seconds) {
+      return new Date(seconds * 1000).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+    }
+
+    function downloadGiveawayCalendar() {
+      const now = Date.now() / 1000;
+      const events = currentCalendarEvents(STATE.giveaways || [], now);
+      if (!events.length) {
+        toast("There are no upcoming events to download.");
+        return;
+      }
+      const lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//KINGONS//Community Events//EN",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH"
+      ];
+      events.forEach(event => {
+        const start = Number(event.starts_at) > 0 ? Number(event.starts_at) : now;
+        const end = Number(event.ends_at);
+        const discordUrl = safeHttpUrl(event.discord_url);
+        const description = `${gameName(event.game)} community giveaway${discordUrl ? ` · ${discordUrl}` : ""}`;
+        lines.push(
+          "BEGIN:VEVENT",
+          `UID:${escapeCalendarText(event.message_id || `${event.game}-${event.ends_at}`)}@kingons`,
+          `DTSTAMP:${calendarTimestamp(now)}`,
+          `DTSTART:${calendarTimestamp(start)}`,
+          `DTEND:${calendarTimestamp(end)}`,
+          `SUMMARY:${escapeCalendarText(event.prize || "KINGONS community giveaway")}`,
+          `DESCRIPTION:${escapeCalendarText(description)}`
+        );
+        if (discordUrl) lines.push(`URL:${discordUrl}`);
+        lines.push("END:VEVENT");
+      });
+      lines.push("END:VCALENDAR");
+      const blob = new Blob([lines.map(foldCalendarLine).join("\r\n") + "\r\n"], { type: "text/calendar;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "kingons-events.ics";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
     function renderActivity() {
@@ -370,23 +862,32 @@
       const id = String(trade.message_id || "");
       const game = gameName(trade.game);
       const status = String(trade.status || "active").toLowerCase();
-      const statusLabel = status === "active" ? "Open" : status === "completed" ? "Completed" : "Expired";
+      const statusLabel = status === "active" ? "Open" : status === "completed" ? "Completed" : status === "withdrawn" ? "Withdrawn" : "Expired";
       const url = safeHttpUrl(trade.discord_url);
+      const contactUrl = safeHttpUrl(trade.contact_url) || url;
       const isSaved = SAVED_TRADES.has(id);
+      const profileUrl = /^\d+$/.test(String(trade.profile_id || "")) ? `/members/${trade.profile_id}` : "";
+      const images = (Array.isArray(trade.images) ? trade.images : [])
+        .map(safeHttpUrl)
+        .filter(Boolean)
+        .slice(0, 3);
       return `
         <article class="trade-card trade-game-${game.toLowerCase()}">
           <div class="card-top">
             <span class="game-badge">${esc(game)}</span>
             <span class="status-badge ${status === "active" ? "status-live" : "status-ended"}">${statusLabel}</span>
           </div>
-          <h3 class="trade-member">${esc(trade.username || "Community member")}</h3>
+          ${images.length ? `<div class="trade-images">${images.map((image, index) => `<img class="trade-image" src="${esc(image)}" alt="${esc(trade.offering || "Trade")} screenshot ${index + 1}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`).join("")}</div>` : ""}
+          <h3 class="trade-member">${profileUrl ? `<a href="${esc(profileUrl)}">${esc(trade.username || "Community member")}</a>` : esc(trade.username || "Community member")}</h3>
           <div class="trade-detail"><span>Offering</span><p>${esc(trade.offering || "Not specified")}</p></div>
           <div class="trade-detail"><span>Looking for</span><p>${esc(trade.wanting || "Not specified")}</p></div>
-          <div class="trade-meta">Updated ${esc(relativeTime(trade.last_bump || trade.created_at))}</div>
+          ${trade.notes ? `<div class="trade-detail"><span>Notes</span><p>${esc(trade.notes)}</p></div>` : ""}
+          <div class="trade-meta">${trade.source === "website" ? "Member listing" : "Discord listing"} · Updated ${esc(relativeTime(trade.updated_at || trade.last_bump || trade.created_at))}</div>
           <div class="trade-card-actions">
             <button class="text-action" type="button" data-favorite-trade="${esc(id)}" aria-pressed="${isSaved}">${isSaved ? "Saved" : "Save"}</button>
             <button class="text-action" type="button" data-copy-trade="${esc(id)}">Copy post</button>
-            ${url ? `<a class="discord-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open in Discord<svg class="icon"><use href="#i-arrow"/></svg></a>` : ""}
+            <button class="text-action" type="button" data-share-trade="${esc(trade.id || id)}">Share</button>
+            ${contactUrl ? `<a class="discord-link" href="${esc(contactUrl)}" target="_blank" rel="noopener noreferrer">${url ? "Open in Discord" : "Contact in Discord"}<svg class="icon"><use href="#i-arrow"/></svg></a>` : ""}
           </div>
         </article>
       `;
@@ -394,24 +895,151 @@
 
     function renderTrades() {
       const trades = Array.isArray(STATE.trades) ? STATE.trades : [];
-      const query = TRADE_QUERY.trim().toLowerCase();
-      const visible = trades.filter(trade => {
+      const query = normalizeSearchText(TRADE_QUERY);
+      const variants = searchVariants(query);
+      const filtered = trades.filter(trade => {
         const status = String(trade.status || "active").toLowerCase();
         const matchesStatus = TRADE_STATUS === "all" || status === TRADE_STATUS;
         const matchesGame = TRADE_GAME === "all" || String(trade.game || "").toUpperCase() === TRADE_GAME;
+        const matchesCategory = TRADE_CATEGORY === "all" || tradeCategory(trade) === TRADE_CATEGORY;
         const matchesSaved = !FAVORITES_ONLY || SAVED_TRADES.has(String(trade.message_id || ""));
-        const haystack = [trade.username, trade.game, trade.offering, trade.wanting].join(" ").toLowerCase();
-        return matchesStatus && matchesGame && matchesSaved && haystack.includes(query);
-      }).sort((a, b) => Number(b.last_bump || b.created_at) - Number(a.last_bump || a.created_at));
+        return matchesStatus && matchesGame && matchesCategory && matchesSaved;
+      });
+      const visible = filtered.filter(trade => {
+        const searchField = TRADE_DIRECTION === "offering"
+          ? [trade.offering]
+          : TRADE_DIRECTION === "wanting"
+            ? [trade.wanting]
+            : [trade.username, trade.game, trade.offering, trade.wanting];
+        const haystack = normalizeSearchText(searchField.join(" "));
+        const queryMatches = !query || variants.some(variant => haystack.includes(variant));
+        return queryMatches;
+      }).sort((a, b) => {
+        if (TRADE_SORT === "newest") return Number(b.created_at || 0) - Number(a.created_at || 0);
+        if (TRADE_SORT === "expiring") {
+          const aExpiry = Number(a.expires_at) || Number.MAX_SAFE_INTEGER;
+          const bExpiry = Number(b.expires_at) || Number.MAX_SAFE_INTEGER;
+          return aExpiry - bExpiry;
+        }
+        return Number(b.last_bump || b.created_at) - Number(a.last_bump || a.created_at);
+      });
       const activeCount = trades.filter(trade => String(trade.status).toLowerCase() === "active").length;
       document.getElementById("navTrades").textContent = activeCount;
-      document.getElementById("tradeGrid").innerHTML = visible.length
+      const grid = document.getElementById("tradeGrid");
+      grid.innerHTML = visible.length
         ? visible.map(renderTradeCard).join("")
         : emptyState(
           FAVORITES_ONLY ? "No saved listings match" : "No trades found",
-          FAVORITES_ONLY ? "Save a listing to keep it here in this browser." : "Try another search or check back when new listings are posted.",
+          FAVORITES_ONLY ? "Save a listing to keep it here in this browser." : "Try another game, category, or search term.",
           "i-trade"
         );
+      const suggestions = document.getElementById("tradeSuggestions");
+      const likelyMatches = !visible.length && query ? likelySearchMatches(query, filtered) : [];
+      if (likelyMatches.length) {
+        suggestions.innerHTML = `<strong>Did you mean?</strong>${likelyMatches.map(match => `<button type="button" data-search-suggestion="${esc(match)}">${esc(match)}</button>`).join("")}`;
+        suggestions.hidden = false;
+      } else if (!visible.length && (query || TRADE_CATEGORY !== "all" || TRADE_DIRECTION !== "all" || TRADE_GAME !== "all" || TRADE_STATUS !== "active" || FAVORITES_ONLY)) {
+        suggestions.innerHTML = `<strong>${query ? "Try a shorter search or another spelling." : "Try broadening your filters."}</strong>${query ? `<button type="button" data-clear-search>Clear search</button>` : ""}<button type="button" data-trade-filter="clear">Show all listings</button>`;
+        suggestions.hidden = false;
+      } else {
+        suggestions.textContent = "";
+        suggestions.hidden = true;
+      }
+    }
+
+    async function loadPublicProfile() {
+      if (!MEMBER_PAGE_ID) return;
+      const name = document.getElementById("memberDisplayName");
+      const grid = document.getElementById("memberTradeGrid");
+      try {
+        const response = await fetch(`/api/members/${encodeURIComponent(MEMBER_PAGE_ID)}`, { cache: "no-store" });
+        if (response.status === 404) throw new Error("This profile is private or unavailable.");
+        if (!response.ok) throw new Error(`Member profile request failed (${response.status}).`);
+        const result = await response.json();
+        name.textContent = result.profile.display_name || result.profile.username || "KINGONS member";
+        document.getElementById("memberUsername").textContent = `@${result.profile.username}`;
+        document.getElementById("profileView").dataset.accent = result.profile.accent_color || "violet";
+        const avatar = document.getElementById("memberAvatar");
+        const avatarUrl = safeHttpUrl(result.profile.avatar_url);
+        avatar.hidden = !avatarUrl;
+        if (avatarUrl) {
+          avatar.src = avatarUrl;
+          avatar.alt = `${result.profile.display_name || result.profile.username} avatar`;
+        }
+        const trades = Array.isArray(result.trades) ? result.trades : [];
+        grid.innerHTML = trades.length
+          ? trades.map(renderTradeCard).join("")
+          : emptyState("No active listings", "This member has no active website listings right now.", "i-trade");
+        document.title = `${name.textContent} · KINGONS member profile`;
+      } catch (error) {
+        console.error("Public member profile could not be loaded.", error);
+        name.textContent = "Profile unavailable";
+        document.getElementById("memberUsername").textContent = error.message;
+        grid.innerHTML = "";
+      }
+    }
+
+    async function loadCommunitySuggestions() {
+      const list = document.getElementById("suggestionList");
+      try {
+        const response = await fetch("/api/community/suggestions", { cache: "no-store" });
+        if (!response.ok) throw new Error(`Idea board request failed (${response.status}).`);
+        const result = await response.json();
+        const suggestions = Array.isArray(result.suggestions) ? result.suggestions : [];
+        document.getElementById("navIdeas").textContent = suggestions.length;
+        list.innerHTML = suggestions.length
+          ? suggestions.map(suggestion => `
+            <article class="suggestion-card">
+              <div class="suggestion-copy"><h2>${esc(suggestion.title)}</h2><p>${esc(suggestion.details)}</p><time>${esc(relativeTime(suggestion.created_at))}</time></div>
+              <button class="suggestion-vote" type="button" data-vote-suggestion="${esc(suggestion.id)}" aria-pressed="${Boolean(suggestion.viewer_voted)}" ${suggestion.viewer_voted ? "disabled" : ""}>
+                ${suggestion.viewer_voted ? "Voted" : "Vote"} <span>${esc(suggestion.vote_count)}</span>
+              </button>
+            </article>
+          `).join("")
+          : emptyState("No approved ideas yet", "Share a suggestion above. Once staff review it, the community can vote.", "i-spark");
+      } catch (error) {
+        console.error("Community ideas could not be loaded.", error);
+        document.getElementById("navIdeas").textContent = "—";
+        list.innerHTML = `<div class="error-state"><div><strong>Idea board unavailable</strong><p>${esc(error.message || "Try again shortly.")}</p><button class="button secondary" type="button" data-retry-ideas>Try again</button></div></div>`;
+      }
+    }
+
+    function updateSiteNoticePreview() {
+      const preview = document.getElementById("siteNoticePreview");
+      const title = document.getElementById("siteNoticeTitleInput").value.trim();
+      const body = document.getElementById("siteNoticeBodyInput").value.trim();
+      preview.hidden = !title && !body;
+      preview.dataset.severity = document.getElementById("siteNoticeSeverity").value;
+      preview.replaceChildren();
+      if (title) {
+        const heading = document.createElement("strong");
+        heading.textContent = title;
+        preview.append(heading);
+      }
+      if (body) {
+        const message = document.createElement("span");
+        message.textContent = body;
+        preview.append(message);
+      }
+    }
+
+    async function loadSiteNotice() {
+      try {
+        const response = await fetch("/api/notice", { cache: "no-store" });
+        if (!response.ok) throw new Error(`Notice request failed (${response.status}).`);
+        const result = await response.json();
+        const banner = document.getElementById("siteNotice");
+        if (!result.notice) {
+          banner.hidden = true;
+          return;
+        }
+        document.getElementById("siteNoticeTitle").textContent = result.notice.title;
+        document.getElementById("siteNoticeBody").textContent = result.notice.body;
+        banner.dataset.severity = result.notice.severity;
+        banner.hidden = false;
+      } catch (error) {
+        console.error("Site notice could not be loaded.", error);
+      }
     }
 
     function updateCountdowns() {
@@ -490,11 +1118,15 @@
       document.getElementById("giveawayView").classList.toggle("active", view === "giveaways");
       document.getElementById("activityView").classList.toggle("active", view === "activity");
       document.getElementById("tradeView").classList.toggle("active", view === "trades");
-      document.getElementById("pageTitle").textContent = view === "giveaways" ? "Giveaways" : view === "trades" ? "Trades" : "Activity";
+      document.getElementById("ideasView").classList.toggle("active", view === "ideas");
+      document.getElementById("profileView").classList.toggle("active", view === "profile");
+      document.getElementById("pageTitle").textContent =
+        ({ giveaways: "Giveaways", trades: "Trades", activity: "Activity", ideas: "Community ideas", profile: "Member profile" })[view] || "Giveaways";
       const url = new URL(window.location.href);
-      if (view === "trades") url.searchParams.set("view", "trades");
+      if (view === "trades" || view === "ideas") url.searchParams.set("view", view);
       else url.searchParams.delete("view");
       window.history.replaceState({}, "", url);
+      if (view === "ideas") loadCommunitySuggestions();
     }
 
     async function refresh() {
@@ -526,11 +1158,13 @@
         renderActivity();
         loaded = true;
         const fresh = Boolean(STATE.sync && STATE.sync.fresh);
+        const lastSync = Number(STATE.sync && STATE.sync.last_sync);
+        const hasValidSyncTimestamp = Number.isSafeInteger(lastSync) && lastSync >= 1000000000;
         document.getElementById("syncDot").className = fresh ? "status-dot is-live" : "status-dot offline";
         document.getElementById("syncTitle").textContent = fresh ? "Live connection" : "Sync delayed";
-        document.getElementById("syncMeta").textContent = STATE.sync && STATE.sync.last_sync
-          ? `Last updated ${relativeTime(STATE.sync.last_sync)}`
-          : "Waiting for bot updates";
+        document.getElementById("syncMeta").textContent = hasValidSyncTimestamp
+          ? `Last successful bot sync ${relativeTime(lastSync)}`
+          : "No recent bot sync recorded";
         hidePageLoader();
       } catch (error) {
         hidePageLoader();
@@ -550,6 +1184,69 @@
     }
 
     document.querySelectorAll(".nav-btn").forEach(button => button.addEventListener("click", () => setView(button.dataset.view)));
+    document.getElementById("themeToggle").addEventListener("click", () => {
+      THEME = THEME === "light" ? "dark" : "light";
+      applyTheme();
+      try {
+        localStorage.setItem(THEME_KEY, THEME);
+      } catch (error) {
+        console.error("Theme preference could not be saved.", error);
+        toast("Theme changed, but this browser could not save the preference.");
+      }
+    });
+    document.getElementById("suggestionForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = event.currentTarget.querySelector('button[type="submit"]');
+      button.disabled = true;
+      try {
+        await accountApi("/api/community/suggestions", {
+          method: "POST",
+          body: JSON.stringify({
+            title: document.getElementById("suggestionTitle").value,
+            details: document.getElementById("suggestionDetails").value
+          })
+        });
+        event.currentTarget.reset();
+        toast("Idea sent for staff review.");
+      } catch (error) {
+        console.error("Community idea could not be submitted.", error);
+        toast(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+    document.addEventListener("click", async event => {
+      const retryButton = event.target.closest("[data-retry-ideas]");
+      const voteButton = event.target.closest("[data-vote-suggestion]");
+      const reviewButton = event.target.closest("[data-review-suggestion]");
+      if (retryButton) {
+        await loadCommunitySuggestions();
+        return;
+      }
+      if (!voteButton && !reviewButton) return;
+      const button = voteButton || reviewButton;
+      button.disabled = true;
+      try {
+        if (voteButton) {
+          await accountApi(`/api/community/suggestions/${encodeURIComponent(voteButton.dataset.voteSuggestion)}/vote`, {
+            method: "POST",
+            body: JSON.stringify({})
+          });
+          await loadCommunitySuggestions();
+        } else {
+          await accountApi(`/api/staff/suggestions/${encodeURIComponent(reviewButton.dataset.reviewSuggestion)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ status: reviewButton.dataset.reviewStatus })
+          });
+          await Promise.all([loadStaffDashboard(), loadCommunitySuggestions()]);
+          toast("Idea review saved.");
+        }
+      } catch (error) {
+        console.error("Community idea action failed.", error);
+        toast(error.message);
+        button.disabled = false;
+      }
+    });
     document.querySelectorAll(".segment").forEach(button => button.addEventListener("click", () => {
       FILTER = button.dataset.filter;
       document.querySelectorAll(".segment").forEach(segment => {
@@ -559,10 +1256,20 @@
       });
       if (loaded) renderGiveaways();
     }));
+    document.getElementById("calendarExportBtn").addEventListener("click", downloadGiveawayCalendar);
     document.getElementById("refreshBtn").addEventListener("click", refresh);
     document.getElementById("tradeSearch").value = TRADE_QUERY;
     document.getElementById("tradeGameFilter").value = TRADE_GAME;
     document.getElementById("tradeStatusFilter").value = TRADE_STATUS;
+    document.getElementById("tradeCategoryFilter").value = TRADE_CATEGORY;
+    document.getElementById("tradeDirectionFilter").value = TRADE_DIRECTION;
+    document.getElementById("tradeSortFilter").value = TRADE_SORT;
+    document.querySelectorAll(".quick-filter[data-trade-filter]").forEach(button => {
+      const selected = button.dataset.tradeFilter === "game"
+        ? TRADE_GAME === button.dataset.tradeValue
+        : button.dataset.tradeFilter === "direction" && TRADE_DIRECTION === button.dataset.tradeValue;
+      button.setAttribute("aria-pressed", String(selected));
+    });
     document.getElementById("favoriteTradesBtn").classList.toggle("active", FAVORITES_ONLY);
     document.getElementById("favoriteTradesBtn").setAttribute("aria-pressed", String(FAVORITES_ONLY));
     document.getElementById("tradeSearch").addEventListener("input", event => {
@@ -579,6 +1286,74 @@
       TRADE_STATUS = event.currentTarget.value;
       updateTradeUrl();
       renderTrades();
+    });
+    document.getElementById("tradeCategoryFilter").addEventListener("change", event => {
+      TRADE_CATEGORY = event.currentTarget.value;
+      updateTradeUrl();
+      renderTrades();
+    });
+    document.getElementById("tradeDirectionFilter").addEventListener("change", event => {
+      TRADE_DIRECTION = event.currentTarget.value;
+      updateTradeUrl();
+      renderTrades();
+    });
+    document.getElementById("tradeSortFilter").addEventListener("change", event => {
+      TRADE_SORT = event.currentTarget.value;
+      updateTradeUrl();
+      renderTrades();
+    });
+    document.addEventListener("click", event => {
+      const preset = event.target.closest("[data-trade-filter]");
+      if (preset) {
+        const filter = preset.dataset.tradeFilter;
+        const value = preset.dataset.tradeValue;
+        if (filter === "clear") {
+          TRADE_QUERY = "";
+          TRADE_GAME = "all";
+          TRADE_STATUS = "active";
+          TRADE_CATEGORY = "all";
+          TRADE_DIRECTION = "all";
+          TRADE_SORT = "updated";
+          FAVORITES_ONLY = false;
+          document.getElementById("tradeSearch").value = "";
+          document.getElementById("tradeGameFilter").value = TRADE_GAME;
+          document.getElementById("tradeStatusFilter").value = TRADE_STATUS;
+          document.getElementById("tradeCategoryFilter").value = TRADE_CATEGORY;
+          document.getElementById("tradeDirectionFilter").value = TRADE_DIRECTION;
+          document.getElementById("tradeSortFilter").value = TRADE_SORT;
+          document.getElementById("favoriteTradesBtn").classList.remove("active");
+          document.getElementById("favoriteTradesBtn").setAttribute("aria-pressed", "false");
+        } else if (filter === "game") {
+          TRADE_GAME = TRADE_GAME === value ? "all" : value;
+          document.getElementById("tradeGameFilter").value = TRADE_GAME;
+        } else if (filter === "direction") {
+          TRADE_DIRECTION = TRADE_DIRECTION === value ? "all" : value;
+          document.getElementById("tradeDirectionFilter").value = TRADE_DIRECTION;
+        }
+        document.querySelectorAll(".quick-filter[data-trade-filter]").forEach(button => {
+          const selected = button.dataset.tradeFilter === "game"
+            ? TRADE_GAME === button.dataset.tradeValue
+            : button.dataset.tradeFilter === "direction" && TRADE_DIRECTION === button.dataset.tradeValue;
+          button.setAttribute("aria-pressed", String(selected));
+        });
+        updateTradeUrl();
+        renderTrades();
+        return;
+      }
+      const suggestion = event.target.closest("[data-search-suggestion]");
+      if (suggestion) {
+        TRADE_QUERY = suggestion.dataset.searchSuggestion;
+        document.getElementById("tradeSearch").value = TRADE_QUERY;
+        updateTradeUrl();
+        renderTrades();
+        return;
+      }
+      if (event.target.closest("[data-clear-search]")) {
+        TRADE_QUERY = "";
+        document.getElementById("tradeSearch").value = "";
+        updateTradeUrl();
+        renderTrades();
+      }
     });
     document.getElementById("favoriteTradesBtn").addEventListener("click", event => {
       FAVORITES_ONLY = !FAVORITES_ONLY;
@@ -619,6 +1394,15 @@
         );
         return;
       }
+      const shareTradeButton = event.target.closest("[data-share-trade]");
+      if (shareTradeButton) {
+        const trade = STATE.trades.find(item => String(item.id || item.message_id) === String(shareTradeButton.dataset.shareTrade));
+        if (trade) copyText(
+          new URL(`/trades/${encodeURIComponent(trade.id || trade.message_id)}`, window.location.origin).href,
+          "Trade link copied"
+        );
+        return;
+      }
       const copyGiveawayButton = event.target.closest("[data-copy-giveaway]");
       if (copyGiveawayButton) {
         const giveaway = STATE.giveaways.find(item => String(item.message_id) === String(copyGiveawayButton.dataset.copyGiveaway));
@@ -640,10 +1424,281 @@
     document.addEventListener("click", event => {
       if (event.target.closest("[data-retry]")) refresh();
     });
+    document.getElementById("accountBtn").addEventListener("click", async () => {
+      document.getElementById("accountDialog").showModal();
+      await Promise.all([loadAccountListings(), loadAccountReports(), loadNotificationSettings()]);
+    });
+    document.getElementById("staffDashboardBtn").addEventListener("click", async () => {
+      document.getElementById("staffDialog").showModal();
+      await loadStaffDashboard();
+    });
+    document.getElementById("staffReportStatusFilter").addEventListener("change", renderStaffDashboard);
+    document.getElementById("staffReportDateFilter").addEventListener("change", renderStaffDashboard);
+    ["siteNoticeTitleInput", "siteNoticeBodyInput", "siteNoticeSeverity"].forEach(id => {
+      document.getElementById(id).addEventListener("input", updateSiteNoticePreview);
+      document.getElementById(id).addEventListener("change", updateSiteNoticePreview);
+    });
+    document.getElementById("siteNoticeForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      try {
+        await accountApi("/api/staff/notice", {
+          method: "PATCH",
+          body: JSON.stringify({
+            title: document.getElementById("siteNoticeTitleInput").value,
+            body: document.getElementById("siteNoticeBodyInput").value,
+            severity: document.getElementById("siteNoticeSeverity").value,
+            active: document.getElementById("siteNoticeActive").checked
+          })
+        });
+        await loadSiteNotice();
+        toast("Public notice updated.");
+      } catch (error) {
+        console.error("Site notice could not be saved.", error);
+        toast(error.message);
+      }
+    });
+    document.addEventListener("click", async event => {
+      const reportButton = event.target.closest("[data-save-report]");
+      const listingButton = event.target.closest("[data-moderate-trade]");
+      try {
+        if (reportButton) {
+          const id = reportButton.dataset.saveReport;
+          const status = document.querySelector(`[data-report-status="${CSS.escape(id)}"]`).value;
+          await accountApi(`/api/staff/reports/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ status })
+          });
+          toast("Report status updated.");
+          await Promise.all([loadStaffDashboard(), loadAccountReports()]);
+        } else if (listingButton) {
+          const id = listingButton.dataset.moderateTrade;
+          const status = document.querySelector(`[data-trade-status="${CSS.escape(id)}"]`).value;
+          await accountApi(`/api/staff/trades/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ status })
+          });
+          toast("Listing moderation status updated.");
+          await Promise.all([loadStaffDashboard(), refresh()]);
+        }
+      } catch (error) {
+        console.error("Staff moderation action failed.", error);
+        toast(error.message);
+      }
+    });
+    document.getElementById("createListingBtn").addEventListener("click", () => {
+      setView("trades");
+      openListingForm();
+    });
+    ["listingGame", "listingOffering", "listingWanting", "listingNotes", "listingImages"].forEach(id => {
+      document.getElementById(id).addEventListener("input", updateListingPreview);
+      document.getElementById(id).addEventListener("change", updateListingPreview);
+    });
+    document.getElementById("listingForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const button = document.getElementById("listingSubmitBtn");
+      const files = Array.from(document.getElementById("listingImages").files || []);
+      if (files.length > 3) {
+        toast("Choose no more than three screenshots.");
+        return;
+      }
+      if (files.some(file => file.size > 2_000_000 || !["image/png", "image/jpeg", "image/webp"].includes(file.type))) {
+        toast("Screenshots must be PNG, JPEG, or WebP and no larger than 2 MB each.");
+        return;
+      }
+      button.disabled = true;
+      try {
+        const payload = {
+          game: document.getElementById("listingGame").value,
+          category: document.getElementById("listingCategory").value,
+          offering: document.getElementById("listingOffering").value,
+          wanting: document.getElementById("listingWanting").value,
+          notes: document.getElementById("listingNotes").value,
+          expires_in_hours: Number(document.getElementById("listingExpiry").value),
+          images: await Promise.all(files.map(readImageFile))
+        };
+        if (EDITING_LISTING_ID) {
+          await accountApi(`/api/trades/${encodeURIComponent(EDITING_LISTING_ID)}`, {
+            method: "PATCH",
+            body: JSON.stringify(payload)
+          });
+        } else {
+          await accountApi("/api/trades", { method: "POST", body: JSON.stringify(payload) });
+        }
+        document.getElementById("listingDialog").close();
+        EDITING_LISTING_ID = "";
+        toast("Your listing has been saved.");
+        await Promise.all([refresh(), loadAccountListings()]);
+      } catch (error) {
+        console.error("Trade listing could not be saved.", error);
+        toast(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+    document.addEventListener("click", async event => {
+      const editButton = event.target.closest("[data-edit-listing]");
+      if (editButton) {
+        const trade = ACCOUNT_LISTINGS.find(item => String(item.id) === editButton.dataset.editListing);
+        if (trade) openListingForm(trade);
+        return;
+      }
+      const renewButton = event.target.closest("[data-renew-listing]");
+      const closeButton = event.target.closest("[data-withdraw-listing]");
+      try {
+        if (renewButton) {
+          await accountApi(`/api/trades/${encodeURIComponent(renewButton.dataset.renewListing)}/renew`, {
+            method: "POST",
+            body: JSON.stringify({ expires_in_hours: 24 })
+          });
+          toast("Listing renewed for 24 hours.");
+          await Promise.all([loadAccountListings(), refresh()]);
+        } else if (closeButton && window.confirm("Close this listing?")) {
+          await accountApi(`/api/trades/${encodeURIComponent(closeButton.dataset.withdrawListing)}`, { method: "DELETE" });
+          toast("Listing closed.");
+          await Promise.all([loadAccountListings(), refresh()]);
+        }
+      } catch (error) {
+        console.error("Listing action failed.", error);
+        toast(error.message);
+      }
+    });
+    document.getElementById("profileSettingsForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      try {
+        const result = await accountApi("/api/me/profile", {
+          method: "PATCH",
+          body: JSON.stringify({
+            public_profile: document.getElementById("publicProfileToggle").checked,
+            accent_color: document.getElementById("profileAccentSelect").value
+          })
+        });
+        ACCOUNT.public_profile = result.public_profile;
+        ACCOUNT.accent_color = result.accent_color;
+        const profileLink = document.getElementById("publicProfileLink");
+        profileLink.hidden = !result.public_profile;
+        toast("Profile settings saved.");
+      } catch (error) {
+        console.error("Profile settings could not be saved.", error);
+        toast(error.message);
+      }
+    });
+    document.getElementById("notificationSettingsForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      try {
+        await accountApi("/api/me/notifications", {
+          method: "PATCH",
+          body: JSON.stringify(collectNotificationPreferences(Boolean(MEMBER_NOTIFICATIONS?.push_enabled)))
+        });
+        toast("Notification preferences saved.");
+        await loadNotificationSettings();
+      } catch (error) {
+        console.error("Notification preferences could not be saved.", error);
+        toast(error.message);
+      }
+    });
+    document.getElementById("pushEnableBtn").addEventListener("click", async () => {
+      try {
+        if (!PUSH_CONFIGURED || !("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+          throw new Error("Browser notifications are not configured or supported here.");
+        }
+        const permission = await Notification.requestPermission();
+        if (permission !== "granted") throw new Error("Allow notifications in your browser to continue.");
+        const registration = await navigator.serviceWorker.ready;
+        const existing = await registration.pushManager.getSubscription();
+        const subscription = existing || await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: decodeApplicationKey(PUSH_PUBLIC_KEY)
+        });
+        await accountApi("/api/push/subscribe", {
+          method: "POST",
+          body: JSON.stringify(subscription.toJSON())
+        });
+        await accountApi("/api/me/notifications", {
+          method: "PATCH",
+          body: JSON.stringify(collectNotificationPreferences(true))
+        });
+        toast("Browser alerts are enabled.");
+        await loadNotificationSettings();
+      } catch (error) {
+        console.error("Browser notifications could not be enabled.", error);
+        toast(error.message);
+      }
+    });
+    document.getElementById("pushDisableBtn").addEventListener("click", async () => {
+      try {
+        if ("serviceWorker" in navigator) {
+          const registration = await navigator.serviceWorker.getRegistration();
+          const subscription = registration ? await registration.pushManager.getSubscription() : null;
+          if (subscription) {
+            await accountApi("/api/push/subscribe", {
+              method: "DELETE",
+              body: JSON.stringify({ endpoint: subscription.endpoint })
+            });
+            await subscription.unsubscribe();
+          }
+        }
+        toast("Browser alerts are disabled on this browser.");
+        await loadNotificationSettings();
+      } catch (error) {
+        console.error("Browser alerts could not be disabled.", error);
+        toast(error.message);
+      }
+    });
+    document.getElementById("pushTestBtn").addEventListener("click", async () => {
+      try {
+        await accountApi("/api/push/test", { method: "POST" });
+        toast("Test alert sent.");
+      } catch (error) {
+        console.error("Test alert failed.", error);
+        toast(error.message);
+      }
+    });
+    document.getElementById("accountExportBtn").addEventListener("click", async () => {
+      try {
+        const response = await fetch("/api/me/export", { cache: "no-store" });
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          throw new Error(error.detail || `Account export failed (${response.status}).`);
+        }
+        const file = URL.createObjectURL(await response.blob());
+        const link = document.createElement("a");
+        link.href = file;
+        link.download = "kingons-account-export.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(file), 1000);
+        toast("Your account export is ready.");
+      } catch (error) {
+        console.error("Account export failed.", error);
+        toast(error.message);
+      }
+    });
+    document.getElementById("accountLogoutBtn").addEventListener("click", async () => {
+      try {
+        await accountApi("/auth/logout", { method: "POST" });
+        window.location.assign("/");
+      } catch (error) {
+        console.error("Sign-out failed.", error);
+        toast(error.message);
+      }
+    });
+    document.getElementById("accountDeleteBtn").addEventListener("click", async () => {
+      if (!window.confirm("Delete your KINGONS website account, profile, preferences, website-created listings, and submitted reports? Discord posts and server records remain on Discord.")) return;
+      try {
+        await accountApi("/api/me", { method: "DELETE" });
+        window.location.assign("/");
+      } catch (error) {
+        console.error("Account deletion failed.", error);
+        toast(error.message);
+      }
+    });
 
+    applyTheme();
     setView(VIEW);
     startLoaderTips();
     setTimeout(hidePageLoader, 4500);
+    loadAccount();
+    loadPublicProfile();
+    loadSiteNotice();
     setInterval(updateCountdowns, 1000);
     refresh();
     setInterval(refresh, 30000);
@@ -654,7 +1709,20 @@
     }
     try {
       const stream = new EventSource("/api/stream");
-      stream.onmessage = refresh;
+      stream.onmessage = event => {
+        refresh();
+        try {
+          const update = JSON.parse(event.data);
+          if (update.kind === "notice") loadSiteNotice();
+          if (update.kind === "report" && ACCOUNT) loadAccountReports();
+          if (update.kind === "idea") {
+            if (VIEW === "ideas") loadCommunitySuggestions();
+            if (ACCOUNT?.staff && document.getElementById("staffDialog").open) loadStaffDashboard();
+          }
+        } catch (error) {
+          console.warn("Live update message was invalid.", error);
+        }
+      };
     } catch (error) {
       console.warn("Live event stream unavailable; periodic refresh remains active.", error);
     }
