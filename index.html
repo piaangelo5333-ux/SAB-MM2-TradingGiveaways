@@ -82,8 +82,7 @@
       <header class="topbar">
         <div id="pageTitle" class="page-title">Giveaways</div>
         <div class="top-actions">
-          <a id="joinDiscord" class="button primary" href="#" target="_blank" rel="noopener noreferrer" hidden><svg class="icon"><use href="#i-discord"/></svg> Join Discord</a>
-          <a id="signInBtn" class="button secondary" href="/auth/discord" hidden>Sign in with Discord</a>
+          <a id="joinDiscord" class="button primary" href="#" target="_blank" rel="noopener noreferrer" hidden><svg class="icon"><use href="#i-discord"/></svg><span id="joinDiscordLabel">Join Discord</span></a>
           <button id="accountBtn" class="button secondary" type="button" hidden>Account</button>
           <button id="createListingBtn" class="button primary" type="button" hidden>Post a listing</button>
           <button id="themeToggle" class="icon-btn theme-toggle" type="button" aria-label="Switch to light theme" title="Switch to light theme"><span aria-hidden="true">◐</span></button>
@@ -339,7 +338,7 @@
     </section>
     <div class="account-actions">
       <div id="accountListings" class="account-listings" aria-live="polite"></div>
-      <button id="staffDashboardBtn" class="button secondary" type="button" hidden>Open staff dashboard</button>
+      <button id="staffDashboardBtn" class="button secondary" type="button" hidden>Open staff dashboard (F8)</button>
       <button id="accountExportBtn" class="button secondary" type="button">Export my account data</button>
       <button id="accountLogoutBtn" class="button secondary" type="button">Sign out</button>
       <button id="accountDeleteBtn" class="button danger" type="button">Delete website account</button>
@@ -349,7 +348,31 @@
   <dialog id="staffDialog" class="account-dialog staff-dialog" aria-labelledby="staffDialogTitle">
     <form method="dialog" class="dialog-close-form"><button class="icon-btn" aria-label="Close staff dashboard">×</button></form>
     <div class="eyebrow">STAFF TOOLS</div>
-    <h2 id="staffDialogTitle">Review reports and listings</h2>
+    <h2 id="staffDialogTitle">Staff dashboard</h2>
+    <p class="account-privacy-note">Press F8 while signed in as staff to open or close this dashboard.</p>
+    <section aria-labelledby="botActivityTitle">
+      <h3 id="botActivityTitle">Bot activity</h3>
+      <form id="botActivityForm" class="staff-presence-form">
+        <label class="account-field">Activity type
+          <select id="botActivityType">
+            <option value="playing">Playing</option>
+            <option value="streaming">Streaming</option>
+            <option value="watching">Watching</option>
+            <option value="listening">Listening</option>
+            <option value="competing">Competing</option>
+            <option value="none">Clear activity</option>
+          </select>
+        </label>
+        <label class="account-field">Activity text
+          <input id="botActivityText" maxlength="128" autocomplete="off" placeholder="For example: SAB &amp; MM2">
+        </label>
+        <label id="botActivityStreamUrlField" class="account-field" hidden>Streaming URL
+          <input id="botActivityStreamUrl" type="url" maxlength="2048" placeholder="https://twitch.tv/your-channel">
+        </label>
+        <button class="button primary" type="submit">Update bot activity</button>
+        <p id="botActivityStatus" class="account-privacy-note" role="status" aria-live="polite"></p>
+      </form>
+    </section>
     <div class="staff-filters">
       <label>Report status
         <select id="staffReportStatusFilter"><option value="all">All statuses</option><option value="open">Open</option><option value="reviewing">Reviewing</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option></select>
