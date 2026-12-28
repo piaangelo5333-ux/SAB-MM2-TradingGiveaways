@@ -27,6 +27,74 @@ from bot import (
     split_giveaway_prize_and_image,
 )
 
+_FAQ_ENTRIES = (
+    (
+        "How do I post a trade?",
+        "Use `/trade` and fill in the game, what you offer, and what you want. Check the listing before confirming.",
+        ("trade", "post", "listing", "offer"),
+    ),
+    (
+        "How do I enter a giveaway?",
+        "Open the giveaway in Discord and press its entry button. Press again to withdraw if you change your mind.",
+        ("giveaway", "enter", "join", "entry"),
+    ),
+    (
+        "Where can I see trades and giveaways?",
+        "Browse the live community hub at https://sab-mm2-tradinggiveaways.onrender.com/ and use its Discord links to contact members.",
+        ("website", "hub", "browse", "site"),
+    ),
+    (
+        "Does Kingons provide a middleman?",
+        "No. Kingons is a trading and giveaway community. Staff do not hold items, broker, guarantee, or reimburse trades.",
+        ("middleman", "cross-trade", "cross trade", "broker"),
+    ),
+    (
+        "How do I get help or report a concern?",
+        "Use the private support ticket panel and choose the matching topic. Never include passwords or login codes.",
+        ("help", "ticket", "report", "support", "scam"),
+    ),
+    (
+        "How do I get trading or giveaway roles?",
+        "Use the server role panel to opt in to SAB, MM2, or giveaway updates when those roles are available.",
+        ("role", "roles", "ping", "notification"),
+    ),
+    (
+        "How do I keep my account safe?",
+        "Never share passwords, login/2FA codes, QR codes, or account access. Follow each game's rules and avoid suspicious links.",
+        ("safety", "password", "login", "code", "secure"),
+    ),
+)
+_POLL_EMOJIS = ("1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣")
+
+
+def _search_faq(query: str, limit: int = 5) -> list[tuple[str, str]]:
+    terms = set(re.findall(r"[a-z0-9]+", query.casefold()))
+    if not terms:
+        return [(question, answer) for question, answer, _ in _FAQ_ENTRIES[:limit]]
+
+    matches = []
+    for question, answer, keywords in _FAQ_ENTRIES:
+        searchable = " ".join((question, answer, *keywords)).casefold()
+        score = sum(term in searchable for term in terms)
+        if score:
+            matches.append((score, question, answer))
+    matches.sort(key=lambda result: result[0], reverse=True)
+    return [(question, answer) for _, question, answer in matches[:limit]]
+
+
+def _parse_poll_choices(value: str) -> list[str]:
+    choices = [choice.strip() for choice in value.split("|")]
+    if not 2 <= len(choices) <= len(_POLL_EMOJIS):
+        raise ValueError("Provide 2–5 choices separated by `|`.")
+    if any(not choice for choice in choices):
+        raise ValueError("Poll choices can't be empty.")
+    if any(len(choice) > 80 for choice in choices):
+        raise ValueError("Each poll choice must be 80 characters or fewer.")
+    if len({choice.casefold() for choice in choices}) != len(choices):
+        raise ValueError("Poll choices must be unique.")
+    return choices
+
+
 @bot.command(name="help")
 async def help_command(ctx):
     help_lines = [
@@ -552,5 +620,123 @@ async def slash_report(interaction: discord.Interaction, user: discord.Member, r
     )
     await interaction.followup.send("✓ Report filed.", ephemeral=True)
     await bot.sync_api("report", {"reporter_id": str(interaction.user.id), "target_id": str(user.id), "reason": reason, "proof_url": proof_url})
+
+
+@bot.tree.command(name="checklist", description="Show a quick checklist for new Kingons members")
+async def slash_checklist(interaction: discord.Interaction):
+    embed = discord.Embed(
+        title="WELCOME CHECKLIST",
+        description=(
+            "1. Read the server rules and keep your account details private.\n"
+            "2. Choose SAB/MM2 and giveaway roles from the role panel.\n"
+            "3. Use the correct trading channel and make clear offers.\n"
+            "4. Find live listings and giveaways on the Kingons website.\n"
+            "5. Use the support panel if you need staff help.\n\n"
+            "**Safety:** Kingons does not provide middlemen or guarantee trades."
+        ),
+        color=COLOR_SAB,
+    )
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+@bot.tree.command(name="faq", description="Search answers to common Kingons questions")
+@discord.app_commands.describe(query="Search for trades, giveaways, roles, tickets, or safety")
+async def slash_faq(interaction: discord.Interaction, query: Optional[str] = None):
+    results = _search_faq(query or "")
+    if not results:
+        await interaction.response.send_message(
+            "I couldn't find a matching FAQ. Try `trade`, `giveaway`, `role`, `ticket`, or `safety`.",
+            ephemeral=True,
+        )
+        return
+    description = "\n\n".join(f"**{question}**\n{answer}" for question, answer in results)
+    embed = discord.Embed(title="KINGONS FAQ", description=description, color=COLOR_SAB)
+    embed.set_footer(text="Need more help? Open a support ticket.")
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+@bot.tree.command(name="safety", description="Show account and trading safety tips")
+async def slash_safety(interaction: discord.Interaction):
+    embed = discord.Embed(
+        title="TRADE SAFELY",
+        description=(
+            "• Never share passwords, login/2FA codes, QR codes, or account access.\n"
+            "• Avoid suspicious links, downloads, and urgent or pressured offers.\n"
+            "• Check each game's current rules before arranging any cross-trade.\n"
+            "• Kingons staff do not hold items, broker, guarantee, or reimburse trades.\n"
+            "• Report concerns through the private support ticket panel."
+        ),
+        color=COLOR_GOLD,
+    )
+    embed.set_footer(text="Pause and ask staff if something feels wrong.")
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
+@bot.tree.command(name="suggest", description="Send a community suggestion to Kingons staff")
+@discord.app_commands.describe(suggestion="Your idea (do not include passwords or private account details)")
+async def slash_suggest(interaction: discord.Interaction, suggestion: str):
+    if not interaction.guild:
+        await interaction.response.send_message("Suggestions can only be sent inside a server.", ephemeral=True)
+        return
+    suggestion = suggestion.strip()
+    if not suggestion or len(suggestion) > 1000:
+        await interaction.response.send_message("Write a suggestion between 1 and 1,000 characters.", ephemeral=True)
+        return
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    logged = await bot.log_mod(
+        interaction.guild,
+        "COMMUNITY SUGGESTION",
+        f"**From** — {interaction.user.mention}\n\n{suggestion}",
+        COLOR_SAB,
+    )
+    if not logged:
+        await interaction.followup.send(
+            "Your suggestion couldn't be delivered because the staff log channel is unavailable. Please open a support ticket instead.",
+            ephemeral=True,
+        )
+        return
+    await interaction.followup.send("Your suggestion was sent to the staff team. Thanks for helping improve Kingons!", ephemeral=True)
+
+
+@bot.tree.command(name="poll", description="Post a simple reaction poll")
+@discord.app_commands.describe(
+    question="What should the community vote on?",
+    choices="Enter 2–5 choices separated by | (example: SAB | MM2)",
+)
+async def slash_poll(interaction: discord.Interaction, question: str, choices: str):
+    if not interaction.guild or not isinstance(interaction.user, discord.Member):
+        await interaction.response.send_message("Polls can only be posted inside a server.", ephemeral=True)
+        return
+    if not interaction.user.guild_permissions.manage_messages:
+        await interaction.response.send_message("You need Manage Messages permission to post a poll.", ephemeral=True)
+        return
+    question = question.strip()
+    if not question or len(question) > 200:
+        await interaction.response.send_message("The poll question must be between 1 and 200 characters.", ephemeral=True)
+        return
+    try:
+        poll_choices = _parse_poll_choices(choices)
+    except ValueError as exc:
+        await interaction.response.send_message(str(exc), ephemeral=True)
+        return
+
+    await interaction.response.defer(ephemeral=True, thinking=True)
+    description = "\n".join(f"{_POLL_EMOJIS[index]}  {choice}" for index, choice in enumerate(poll_choices))
+    embed = discord.Embed(title=question, description=description, color=COLOR_SAB)
+    embed.set_footer(text=f"Community poll · {len(poll_choices)} choices")
+    try:
+        message = await interaction.channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        for emoji in _POLL_EMOJIS[:len(poll_choices)]:
+            await message.add_reaction(emoji)
+    except discord.Forbidden:
+        await interaction.followup.send("I couldn't post the poll or add reactions. Check channel permissions.", ephemeral=True)
+        return
+    except discord.HTTPException as exc:
+        print(f"[poll] Could not publish poll in guild {interaction.guild.id}: {exc}")
+        await interaction.followup.send("Discord couldn't finish posting the poll. Staff can check the bot logs.", ephemeral=True)
+        return
+
+    await interaction.followup.send(f"Poll posted: {message.jump_url}", ephemeral=True)
 
 
