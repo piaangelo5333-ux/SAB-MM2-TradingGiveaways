@@ -16,6 +16,7 @@
     let SAVED_TRADES = loadSavedTrades();
     let loaded = false;
     let refreshing = false;
+    let DISCORD_LOGIN_ENABLED = false;
     let previousGiveaways = null;
     let ENTRY_INCREASES = new Set();
     let ACCOUNT = null;
@@ -241,9 +242,10 @@
         const featuresResponse = await fetch("/api/features", { cache: "no-store" });
         if (!featuresResponse.ok) throw new Error(`Feature settings request failed (${featuresResponse.status})`);
         const features = await featuresResponse.json();
+        DISCORD_LOGIN_ENABLED = Boolean(features.discord_login_enabled);
         PUSH_PUBLIC_KEY = String(features.vapid_public_key || "");
         PUSH_CONFIGURED = Boolean(features.browser_push_enabled && PUSH_PUBLIC_KEY);
-        document.getElementById("signInBtn").hidden = !features.discord_login_enabled;
+        configureCommunityLinks(STATE.community || {});
         document.getElementById("suggestionSignInHint").textContent = features.discord_login_enabled
           ? "Sign in with Discord to submit or vote. New ideas appear after staff review."
           : "Discord login is not configured yet, so idea submission and voting are unavailable.";
@@ -255,7 +257,7 @@
         if (response.status === 401) return;
         if (!response.ok) throw new Error(`Account request failed (${response.status})`);
         ACCOUNT = await response.json();
-        document.getElementById("signInBtn").hidden = true;
+        configureCommunityLinks(STATE.community || {});
         const accountButton = document.getElementById("accountBtn");
         accountButton.hidden = false;
         accountButton.textContent = ACCOUNT.display_name || ACCOUNT.username || "Account";
@@ -351,15 +353,20 @@
 
     async function loadStaffDashboard() {
       try {
-        const [reports, listings, notice, suggestions] = await Promise.all([
+        const [reports, listings, notice, suggestions, botActivity] = await Promise.all([
           accountApi("/api/staff/reports"),
           accountApi("/api/staff/trades"),
           accountApi("/api/staff/notice"),
-          accountApi("/api/staff/suggestions")
+          accountApi("/api/staff/suggestions"),
+          accountApi("/api/staff/bot-activity")
         ]);
         STAFF_REPORTS = Array.isArray(reports.reports) ? reports.reports : [];
         STAFF_LISTINGS = Array.isArray(listings.trades) ? listings.trades : [];
         STAFF_SUGGESTIONS = Array.isArray(suggestions.suggestions) ? suggestions.suggestions : [];
+        document.getElementById("botActivityType").value = botActivity.activity.type || "playing";
+        document.getElementById("botActivityText").value = botActivity.activity.text || "";
+        document.getElementById("botActivityStreamUrl").value = botActivity.activity.url || "";
+        syncBotActivityFields();
         if (notice.notice) {
           document.getElementById("siteNoticeTitleInput").value = notice.notice.title;
           document.getElementById("siteNoticeBodyInput").value = notice.notice.body;
@@ -544,8 +551,18 @@
     function configureCommunityLinks(community = {}) {
       const invite = safeHttpUrl(community.invite_url);
       const join = document.getElementById("joinDiscord");
-      join.hidden = !invite;
-      if (invite) join.href = invite;
+      const useOAuth = DISCORD_LOGIN_ENABLED && !ACCOUNT;
+      join.hidden = !useOAuth && !invite;
+      if (useOAuth) {
+        join.href = "/auth/discord";
+        join.removeAttribute("target");
+        join.removeAttribute("rel");
+      } else if (invite) {
+        join.href = invite;
+        join.target = "_blank";
+        join.rel = "noopener noreferrer";
+      }
+      document.getElementById("joinDiscordLabel").textContent = ACCOUNT ? "Open Discord" : "Join Discord";
       const links = [
         ["sab_channel_url", "sideSab", "calloutSab"],
         ["mm2_channel_url", "sideMm2", "calloutMm2"]
@@ -1431,6 +1448,42 @@
     document.getElementById("staffDashboardBtn").addEventListener("click", async () => {
       document.getElementById("staffDialog").showModal();
       await loadStaffDashboard();
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key !== "F8" || event.repeat || !ACCOUNT?.staff) return;
+      event.preventDefault();
+      const dialog = document.getElementById("staffDialog");
+      if (dialog.open) dialog.close();
+      else document.getElementById("staffDashboardBtn").click();
+    });
+    function syncBotActivityFields() {
+      const type = document.getElementById("botActivityType").value;
+      const clear = type === "none";
+      document.getElementById("botActivityText").required = !clear;
+      const streamField = document.getElementById("botActivityStreamUrlField");
+      streamField.hidden = type !== "streaming";
+      document.getElementById("botActivityStreamUrl").required = type === "streaming";
+    }
+    document.getElementById("botActivityType").addEventListener("change", syncBotActivityFields);
+    document.getElementById("botActivityForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const status = document.getElementById("botActivityStatus");
+      try {
+        await accountApi("/api/staff/bot-activity", {
+          method: "PATCH",
+          body: JSON.stringify({
+            type: document.getElementById("botActivityType").value,
+            text: document.getElementById("botActivityText").value,
+            url: document.getElementById("botActivityStreamUrl").value
+          })
+        });
+        status.textContent = "Bot activity updated and saved.";
+        toast("Bot activity updated.");
+      } catch (error) {
+        console.error("Bot activity could not be updated.", error);
+        status.textContent = error.message;
+        toast(error.message);
+      }
     });
     document.getElementById("staffReportStatusFilter").addEventListener("change", renderStaffDashboard);
     document.getElementById("staffReportDateFilter").addEventListener("change", renderStaffDashboard);
