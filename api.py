@@ -882,6 +882,38 @@ async def staff_reports(request: Request) -> JSONResponse:
     return JSONResponse({"reports": reports}, headers={"Cache-Control": "no-store"})
 
 
+@app.get("/api/staff/bot-activity")
+async def staff_bot_activity(request: Request) -> JSONResponse:
+    require_staff(request, SESSION_SECRET)
+    try:
+        saved = hub_bot.load_saved_bot_activity()
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail="Saved bot activity settings are invalid.") from exc
+    settings = saved[0] if saved else {"type": "playing", "text": "", "url": ""}
+    return JSONResponse({"activity": settings}, headers={"Cache-Control": "no-store"})
+
+
+@app.patch("/api/staff/bot-activity")
+async def update_staff_bot_activity(request: Request) -> JSONResponse:
+    staff = require_staff(request, SESSION_SECRET)
+    if not hub_bot.bot.is_ready():
+        raise HTTPException(status_code=503, detail="The Discord bot is not connected yet.")
+    data = await _read_json_limited(request, 4096)
+    activity_type = str(data.get("type") or "").strip().lower()
+    text = str(data.get("text") or "").strip()
+    stream_url = str(data.get("url") or "").strip()
+    try:
+        settings = await hub_bot.save_bot_activity(activity_type, text, stream_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    now = int(time.time())
+    db.execute(
+        "INSERT INTO audit_logs (actor_id, action, target, meta_json, created_at) VALUES (?, ?, ?, ?, ?)",
+        (staff["id"], "bot_activity_updated", "bot", json.dumps(settings), now),
+    )
+    return JSONResponse({"ok": True, "activity": settings})
+
+
 @app.patch("/api/staff/reports/{report_id}")
 async def update_report_status(report_id: int, request: Request, background_tasks: BackgroundTasks) -> JSONResponse:
     staff = require_staff(request, SESSION_SECRET)
