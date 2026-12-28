@@ -442,6 +442,85 @@ bot = HubBot()
 bot.remove_command("help")
 
 
+def build_bot_activity(activity_type: str, text: str, stream_url: str = ""):
+    activity_type = str(activity_type or "").strip().lower()
+    text = str(text or "").strip()
+    stream_url = str(stream_url or "").strip()
+
+    if activity_type == "none":
+        return None
+    if activity_type not in ("playing", "streaming", "watching", "listening", "competing"):
+        raise ValueError("Choose a supported Discord activity type.")
+    if not text or len(text) > 128:
+        raise ValueError("Activity text must be between 1 and 128 characters.")
+    if activity_type == "streaming":
+        try:
+            parsed = urlsplit(stream_url)
+            host = (parsed.hostname or "").lower()
+        except ValueError as exc:
+            raise ValueError("Use a valid Twitch or YouTube HTTPS stream URL.") from exc
+        if (
+            parsed.scheme != "https"
+            or host not in ("twitch.tv", "www.twitch.tv", "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be")
+            or parsed.username
+            or parsed.password
+        ):
+            raise ValueError("Use a valid Twitch or YouTube HTTPS stream URL.")
+        return discord.Streaming(name=text, url=stream_url)
+    if stream_url:
+        raise ValueError("A stream URL is only used for Streaming activity.")
+    if activity_type == "playing":
+        return discord.Game(name=text)
+    activity_types = {
+        "watching": discord.ActivityType.watching,
+        "listening": discord.ActivityType.listening,
+        "competing": discord.ActivityType.competing,
+    }
+    return discord.Activity(type=activity_types[activity_type], name=text)
+
+
+def load_saved_bot_activity():
+    row = db.fetch_one("SELECT v FROM meta WHERE k='bot_activity'")
+    if not row:
+        return None
+    settings = json.loads(row["v"])
+    if not isinstance(settings, dict):
+        raise ValueError("Saved activity settings are not an object.")
+    activity_type = str(settings.get("type") or "")
+    text = str(settings.get("text") or "")
+    stream_url = str(settings.get("url") or "")
+    activity = build_bot_activity(activity_type, text, stream_url)
+    return {"type": activity_type, "text": text, "url": stream_url}, activity
+
+
+async def save_bot_activity(activity_type: str, text: str, stream_url: str = ""):
+    activity_type = str(activity_type or "").strip().lower()
+    text = str(text or "").strip()
+    stream_url = str(stream_url or "").strip()
+    if activity_type == "none":
+        text = ""
+        stream_url = ""
+    activity = build_bot_activity(activity_type, text, stream_url)
+    settings = {
+        "type": activity_type,
+        "text": text,
+        "url": stream_url,
+    }
+    db.execute(
+        "INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v=excluded.v",
+        ("bot_activity", json.dumps(settings, separators=(",", ":"))),
+    )
+    await bot.change_presence(activity=activity)
+    return settings
+
+
+async def restore_saved_bot_activity():
+    saved = load_saved_bot_activity()
+    if saved:
+        _, activity = saved
+        await bot.change_presence(activity=activity)
+
+
 async def record_audit(actor_id: str, action: str, target: str, metadata: Optional[dict] = None) -> None:
     event = {
         "actor_id": str(actor_id),
