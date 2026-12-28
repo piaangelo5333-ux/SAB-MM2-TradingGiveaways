@@ -647,6 +647,11 @@
     setInterval(updateCountdowns, 1000);
     refresh();
     setInterval(refresh, 30000);
+    if ("serviceWorker" in navigator && window.isSecureContext) {
+      navigator.serviceWorker.register("/service-worker.js").catch(error => {
+        console.warn("Offline shell could not be registered.", error);
+      });
+    }
     try {
       const stream = new EventSource("/api/stream");
       stream.onmessage = refresh;
